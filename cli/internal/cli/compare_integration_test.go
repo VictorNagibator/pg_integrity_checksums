@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,45 +13,15 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/compare"
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/pgdb"
 )
 
 // TestIntegrationCompare compares the database of PGICS_TEST_DSN with a
-// second database it creates on the same server (needs CREATEDB and the
-// extension available on the server).
+// second database (see compareTestDatabases).
 func TestIntegrationCompare(t *testing.T) {
-	dsn := os.Getenv("PGICS_TEST_DSN")
-	if dsn == "" {
-		t.Skip("PGICS_TEST_DSN is not set")
-	}
+	src, tgt, dsn, targetDSN := compareTestDatabases(t)
 	ctx := context.Background()
-	src, err := pgdb.Open(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer src.Close()
-
-	dbname := fmt.Sprintf("pgics_cmp_%d", time.Now().UnixNano())
-	if _, err := src.ExecContext(ctx, "CREATE DATABASE "+dbname); err != nil {
-		t.Skipf("cannot create a second database: %v", err)
-	}
-	defer src.ExecContext(ctx, "DROP DATABASE "+dbname)
-
-	cfg, err := pgx.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Database = dbname
-	targetDSN := stdlib.RegisterConnConfig(cfg)
-	defer stdlib.UnregisterConnConfig(targetDSN)
-	tgt, err := pgdb.Open(ctx, targetDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tgt.Close()
-	if _, err := tgt.ExecContext(ctx, "CREATE EXTENSION pg_integrity_checksums"); err != nil {
-		t.Fatal(err)
-	}
 
 	schema := fmt.Sprintf("pgics_cmp_%d", time.Now().UnixNano())
 	setup := []string{
@@ -91,7 +62,7 @@ func TestIntegrationCompare(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("different: code=%d out=%s err=%s", code, out, errOut)
 	}
-	var report compareReport
+	var report compare.Report
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatal(err)
 	}
@@ -165,5 +136,163 @@ func TestIntegrationCompareSearchPath(t *testing.T) {
 		"--schema", schema, "--quiet")
 	if code != 0 || !strings.Contains(out, "no differences") {
 		t.Fatalf("compare: code=%d out=%s err=%s", code, out, errOut)
+	}
+}
+
+// compareTestDatabases returns PGICS_TEST_DSN and a second database it
+// creates on the same server with the extension, both open, dropped at the
+// end of the test (needs CREATEDB and the extension available on the server).
+func compareTestDatabases(t *testing.T) (src, tgt *sql.DB, srcDSN, tgtDSN string) {
+	t.Helper()
+	srcDSN = os.Getenv("PGICS_TEST_DSN")
+	if srcDSN == "" {
+		t.Skip("PGICS_TEST_DSN is not set")
+	}
+	ctx := context.Background()
+	src, err := pgdb.Open(ctx, srcDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { src.Close() })
+
+	dbname := fmt.Sprintf("pgics_cmp_%d", time.Now().UnixNano())
+	if _, err := src.ExecContext(ctx, "CREATE DATABASE "+dbname); err != nil {
+		t.Skipf("cannot create a second database: %v", err)
+	}
+	t.Cleanup(func() { src.ExecContext(ctx, "DROP DATABASE "+dbname) })
+
+	cfg, err := pgx.ParseConfig(srcDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Database = dbname
+	tgtDSN = stdlib.RegisterConnConfig(cfg)
+	t.Cleanup(func() { stdlib.UnregisterConnConfig(tgtDSN) })
+	tgt, err = pgdb.Open(ctx, tgtDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Cleanups run in reverse: the connection closes before DROP DATABASE.
+	t.Cleanup(func() { tgt.Close() })
+	if _, err := tgt.ExecContext(ctx, "CREATE EXTENSION pg_integrity_checksums"); err != nil {
+		t.Fatal(err)
+	}
+	return src, tgt, srcDSN, tgtDSN
+}
+
+// TestIntegrationCompareStatuses covers every table status of compare, the
+// differing primary key warning, --key and --max-rows.
+func TestIntegrationCompareStatuses(t *testing.T) {
+	src, tgt, srcDSN, tgtDSN := compareTestDatabases(t)
+	ctx := context.Background()
+	schema := fmt.Sprintf("pgics_st_%d", time.Now().UnixNano())
+	exec := func(db *sql.DB, qs ...string) {
+		t.Helper()
+		for _, q := range qs {
+			if _, err := db.ExecContext(ctx, q); err != nil {
+				t.Fatalf("%s: %v", q, err)
+			}
+		}
+	}
+	both := []string{
+		"CREATE SCHEMA " + schema,
+		"CREATE TABLE " + schema + ".eq (id int PRIMARY KEY, v text)",
+		"INSERT INTO " + schema + ".eq SELECT g, g::text FROM generate_series(1, 300) g",
+		"CREATE TABLE " + schema + ".nopk (t text)",
+		"INSERT INTO " + schema + ".nopk VALUES ('x'), ('x'), ('y')",
+	}
+	exec(src, both...)
+	exec(tgt, both...)
+	defer src.ExecContext(ctx, "DROP SCHEMA "+schema+" CASCADE")
+	exec(src,
+		"CREATE TABLE "+schema+".only_a (i int)",
+		"CREATE TABLE "+schema+".sch (i int, j int)",
+		"CREATE TABLE "+schema+".pk (id int PRIMARY KEY)",
+		"INSERT INTO "+schema+".pk VALUES (1), (2)")
+	exec(tgt,
+		"CREATE TABLE "+schema+".only_b (i int)",
+		"CREATE TABLE "+schema+".sch (i int, j text)",
+		"CREATE TABLE "+schema+".pk (id int)",
+		"INSERT INTO "+schema+".pk VALUES (1), (2)",
+		"DELETE FROM "+schema+".nopk WHERE t = 'y'")
+
+	args := []string{"compare", "--source", srcDSN, "--target", tgtDSN, "--schema", schema}
+
+	// Text report: every status, progress and the primary key warning.
+	code, out, errOut := runCLI(append(args, "--show-ok")...)
+	if code != 1 {
+		t.Fatalf("text: code=%d out=%s err=%s", code, out, errOut)
+	}
+	for _, want := range []string{
+		"EQUAL          " + schema + ".eq rows=300\n",
+		"DIFFERENT      " + schema + ".nopk source_rows=3 target_rows=2 ",
+		"  MISSING  (y)\n",
+		"ONLY_IN_SOURCE " + schema + ".only_a\n",
+		"ONLY_IN_TARGET " + schema + ".only_b\n",
+		"EQUAL          " + schema + ".pk rows=2\n",
+		"SCHEMA_DIFFERS " + schema + ".sch reason=\"columns differ: source (i integer, j integer), target (i integer, j text)\"\n",
+		"tables=6 equal=2 different=1 only_in_source=1 only_in_target=1 schema_differs=1 errors=0 missing_rows=1 extra_rows=0 changed_rows=0\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("text: missing %q in\n%s", want, out)
+		}
+	}
+	for _, want := range []string{
+		"comparing " + schema + ".eq\n",
+		"warning: " + schema + ".pk: primary keys differ (source [id], target []); using the source key\n",
+	} {
+		if !strings.Contains(errOut, want) {
+			t.Fatalf("stderr: missing %q in\n%s", want, errOut)
+		}
+	}
+	if strings.Contains(errOut, "comparing "+schema+".only_a") {
+		t.Fatalf("stderr: progress for a table on one side only:\n%s", errOut)
+	}
+
+	// --quiet silences progress and warnings.
+	if code, _, errOut = runCLI(append(args, "--quiet")...); code != 1 || errOut != "" {
+		t.Fatalf("--quiet: code=%d err=%q", code, errOut)
+	}
+
+	// An explicit key: an unknown column is an error of that table only, an
+	// empty key selects the whole row and skips the primary key warning.
+	code, out, errOut = runCLI(append(args, "--format", "json",
+		"--key", schema+".eq=nope", "--key", schema+".pk=")...)
+	if code != 1 {
+		t.Fatalf("--key: code=%d out=%s err=%s", code, out, errOut)
+	}
+	var report compare.Report
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]compare.Table{}
+	for _, tbl := range report.Tables {
+		byName[tbl.Name] = tbl
+	}
+	if eq := byName["eq"]; eq.Status != compare.Error || !strings.HasPrefix(eq.Reason, "source: ") {
+		t.Fatalf("--key eq=nope: %+v", eq)
+	}
+	if pk := byName["pk"]; pk.Status != compare.Equal || pk.Key == nil || len(pk.Key) != 0 {
+		t.Fatalf("--key pk=: %+v", pk)
+	}
+	if report.Summary.Errors != 1 || report.Summary.Different != 1 {
+		t.Fatalf("--key summary: %+v", report.Summary)
+	}
+	if strings.Contains(errOut, "primary keys differ") {
+		t.Fatalf("--key pk=: primary key warning despite an explicit key:\n%s", errOut)
+	}
+
+	// A key for a table that is not compared is an operational error.
+	code, _, errOut = runCLI(append(args, "--key", schema+".nope=id")...)
+	if code != 2 || !strings.Contains(errOut, "error: --key: table "+schema+".nope is not in the source scope\n") {
+		t.Fatalf("unknown --key table: code=%d err=%s", code, errOut)
+	}
+
+	// --max-rows 0: bucket counts only.  The bucket count is fixed: the
+	// automatic one comes from reltuples, which is 0 for a table never
+	// analyzed before PostgreSQL 14 and -1 since.
+	code, out, errOut = runCLI(append(args, "--max-rows", "0", "--buckets", "1", "--table", schema+".nopk")...)
+	if code != 1 || !strings.Contains(out, "  3 rows in the differing buckets; raise --max-rows to list them\n") {
+		t.Fatalf("--max-rows 0: code=%d out=%s err=%s", code, out, errOut)
 	}
 }

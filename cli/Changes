@@ -1,5 +1,14 @@
 Revision history for pg_integrity_checksums CLI
 
+Unreleased
+
+    - Fix: compare picked a single bucket for a table whose statistics say
+      it is empty (reltuples and relpages 0) while it holds rows: a table
+      never analyzed on PostgreSQL 12 and 13, or one vacuumed while empty
+      and filled since.  When such a table differed, its rows could not be
+      listed without --buckets.  These statistics now count as unknown, as
+      reltuples -1 already did, and the table gets 1024 buckets.
+
 0.7.1   2026-11-24
 
     - Fix: compare reported a table as schema_differs when the two sessions

@@ -256,5 +256,6 @@ still applies: each side is read in its own snapshot.
 [`pg_integrity_checksums mcp`](cli.md#mcp) serves the same comparison as MCP
 tools, so an agent can compare the tables, list the differing rows and
 check them again with `recheck_rows`, which tells rows that were still in
-flight from real differences.  The catch-up check of step 2 applies here
-too.
+flight from real differences.  `check_prerequisites` runs the checks of
+step 1 that can be read from the catalogs (and reports subscriptions that
+are disabled or not ready), and `wait_for_catchup` is step 2.

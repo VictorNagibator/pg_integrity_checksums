@@ -6,6 +6,7 @@ package compare
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -39,6 +40,9 @@ type Options struct {
 	// MaxRows lists the rows of a different table only when its differing
 	// buckets hold at most this many rows.
 	MaxRows int64
+	// Match, when set, keeps only the tables of the scope for which it
+	// returns true.  It narrows the scope; it cannot widen it.
+	Match func(schema, name string) bool
 	// Progress, when set, is called before each table present on both sides
 	// is compared.
 	Progress func(schema, name string)
@@ -140,6 +144,11 @@ func Run(ctx context.Context, source, target *pgdb.CompareSide, opts Options) (R
 	if err != nil {
 		return Report{}, fmt.Errorf("target: %w", err)
 	}
+	if opts.Match != nil {
+		keep := func(t pgdb.CompareTable) bool { return !opts.Match(t.Schema, t.Name) }
+		sourceTables = slices.DeleteFunc(sourceTables, keep)
+		targetTables = slices.DeleteFunc(targetTables, keep)
+	}
 	for name := range opts.Keys {
 		if !slices.ContainsFunc(sourceTables, func(t pgdb.CompareTable) bool {
 			return t.Schema+"."+t.Name == name
@@ -198,17 +207,7 @@ func compareOne(ctx context.Context, source, target *pgdb.CompareSide, s, t pgdb
 			strings.Join(s.Columns, ", "), strings.Join(t.Columns, ", "))
 		return res
 	}
-	if !explicitKey {
-		// The same key on both sides, or the key hashes do not match.
-		key = s.PrimaryKey
-		if key == nil {
-			key = []string{}
-		}
-		if !slices.Equal(s.PrimaryKey, t.PrimaryKey) {
-			warn("%s.%s: primary keys differ (source %v, target %v); using the source key",
-				s.Schema, s.Name, s.PrimaryKey, t.PrimaryKey)
-		}
-	}
+	key = resolveKey(s, t, key, explicitKey, warn)
 	res.Key = key
 	if buckets == 0 {
 		buckets = tablediff.AutoBuckets(max(s.EstimatedRows, t.EstimatedRows))
@@ -268,6 +267,189 @@ func compareOne(ctx context.Context, source, target *pgdb.CompareSide, s, t pgdb
 	res.Rows = tablediff.CompareRows(srcRows, tgtRows)
 	res.RowsListed = true
 	return res
+}
+
+// resolveKey returns the row key of a table: the explicit key, or else the
+// source primary key (the whole row when there is none).  Both sides must use
+// the same key, or the key hashes do not match.
+func resolveKey(s, t pgdb.CompareTable, key []string, explicit bool, warn func(string, ...any)) []string {
+	if explicit {
+		return key
+	}
+	key = s.PrimaryKey
+	if key == nil {
+		key = []string{}
+	}
+	if !slices.Equal(s.PrimaryKey, t.PrimaryKey) {
+		warn("%s.%s: primary keys differ (source %v, target %v); using the source key",
+			s.Schema, s.Name, s.PrimaryKey, t.PrimaryKey)
+	}
+	return key
+}
+
+// ErrTableNotFound is returned by DiffTable and Recheck when neither side
+// has the table in the scope.
+var ErrTableNotFound = errors.New("table not found in the compare scope on either side")
+
+// TableOptions configures DiffTable and Recheck.
+type TableOptions struct {
+	// Scope limits the tables that can be named.
+	Scope baseline.Scope
+	// Key is the row key when ExplicitKey is set (empty: the whole row);
+	// otherwise the source primary key is used, as in Run.
+	Key         []string
+	ExplicitKey bool
+	// Buckets and MaxRows are as in Options (DiffTable only).
+	Buckets int
+	MaxRows int64
+}
+
+// lookup finds a table on both sides.  A table on one side only is reported
+// through status; ErrTableNotFound when it is on neither.
+func lookup(ctx context.Context, source, target *pgdb.CompareSide, scope baseline.Scope,
+	schema, name string) (s, t pgdb.CompareTable, status string, err error) {
+	s, sok, err := source.Table(ctx, scope, schema, name)
+	if err != nil {
+		return s, t, "", fmt.Errorf("source: %w", err)
+	}
+	t, tok, err := target.Table(ctx, scope, schema, name)
+	if err != nil {
+		return s, t, "", fmt.Errorf("target: %w", err)
+	}
+	switch {
+	case !sok && !tok:
+		return s, t, "", fmt.Errorf("%s.%s: %w", schema, name, ErrTableNotFound)
+	case !tok:
+		return s, t, OnlyInSource, nil
+	case !sok:
+		return s, t, OnlyInTarget, nil
+	}
+	return s, t, "", nil
+}
+
+// DiffTable compares one table, named exactly, like Run compares each table.
+// The warnings are those Run would report for it.
+func DiffTable(ctx context.Context, source, target *pgdb.CompareSide, schema, name string,
+	opts TableOptions) (Table, []string, error) {
+	s, t, status, err := lookup(ctx, source, target, opts.Scope, schema, name)
+	if err != nil {
+		return Table{}, nil, err
+	}
+	if status != "" {
+		return Table{Schema: schema, Name: name, Status: status}, nil, nil
+	}
+	var warnings []string
+	warn := func(format string, args ...any) { warnings = append(warnings, fmt.Sprintf(format, args...)) }
+	return compareOne(ctx, source, target, s, t, opts.Key, opts.ExplicitKey, opts.Buckets, opts.MaxRows, warn), warnings, nil
+}
+
+// Recheck kinds, besides the tablediff kinds of a row that still differs.
+const (
+	RecheckEqual  = "equal"  // the key is on both sides with equal rows
+	RecheckAbsent = "absent" // the key is on neither side
+)
+
+// RecheckRow is the current state of one key hash.  A key that is not unique
+// can have several rows.
+type RecheckRow struct {
+	Kind    string `json:"kind"`
+	KeyHash string `json:"key_hash"`
+	Key     string `json:"key,omitempty"`
+}
+
+// recheckBuckets is the bucket count Recheck reads rows with.  Any count
+// selects the same rows by key hash; the largest one fetches the fewest
+// rows besides the wanted ones.
+const recheckBuckets = tablediff.MaxBuckets
+
+// Recheck compares the rows of the given key hashes again, in the snapshots
+// of source and target, for example to tell a row that was in flight during a
+// diff from one that really differs.  The result holds one row per key hash
+// that is equal or absent now, and one per differing row otherwise, in the
+// order of keyHashes.
+func Recheck(ctx context.Context, source, target *pgdb.CompareSide, schema, name string,
+	opts TableOptions, keyHashes []string) ([]RecheckRow, []string, error) {
+	s, t, status, err := lookup(ctx, source, target, opts.Scope, schema, name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if status != "" {
+		return nil, nil, fmt.Errorf("%s.%s: %s", schema, name, status)
+	}
+	if !slices.Equal(s.Columns, t.Columns) {
+		return nil, nil, fmt.Errorf("%s.%s: columns differ: source (%s), target (%s)", schema, name,
+			strings.Join(s.Columns, ", "), strings.Join(t.Columns, ", "))
+	}
+	var warnings []string
+	warn := func(format string, args ...any) { warnings = append(warnings, fmt.Sprintf(format, args...)) }
+	key := resolveKey(s, t, opts.Key, opts.ExplicitKey, warn)
+
+	wanted := make(map[string]bool, len(keyHashes))
+	var buckets []int
+	seenBucket := map[int]bool{}
+	for _, h := range keyHashes {
+		h = strings.ToLower(h)
+		b, err := tablediff.BucketOf(h, recheckBuckets)
+		if err != nil {
+			return nil, nil, err
+		}
+		wanted[h] = true
+		if !seenBucket[b] {
+			seenBucket[b] = true
+			buckets = append(buckets, b)
+		}
+	}
+	if len(buckets) == 0 {
+		return nil, warnings, nil
+	}
+
+	var srcRows, tgtRows []tablediff.Row
+	if err := source.Guard(ctx, func() (err error) {
+		srcRows, err = source.Rows(ctx, s.OID, recheckBuckets, buckets, key)
+		return err
+	}); err != nil {
+		return nil, nil, fmt.Errorf("source: %w", err)
+	}
+	if err := target.Guard(ctx, func() (err error) {
+		tgtRows, err = target.Rows(ctx, t.OID, recheckBuckets, buckets, key)
+		return err
+	}); err != nil {
+		return nil, nil, fmt.Errorf("target: %w", err)
+	}
+	keep := func(r tablediff.Row) bool { return !wanted[r.KeyHash] }
+	srcRows = slices.DeleteFunc(srcRows, keep)
+	tgtRows = slices.DeleteFunc(tgtRows, keep)
+
+	present := map[string]string{} // key hash -> key text
+	for _, r := range append(slices.Clone(srcRows), tgtRows...) {
+		present[r.KeyHash] = r.Key
+	}
+	diffs := map[string][]tablediff.RowDiff{}
+	for _, d := range tablediff.CompareRows(srcRows, tgtRows) {
+		diffs[d.KeyHash] = append(diffs[d.KeyHash], d)
+	}
+
+	var out []RecheckRow
+	done := map[string]bool{}
+	for _, h := range keyHashes {
+		h = strings.ToLower(h)
+		if done[h] {
+			continue
+		}
+		done[h] = true
+		if ds := diffs[h]; len(ds) > 0 {
+			for _, d := range ds {
+				out = append(out, RecheckRow{Kind: d.Kind, KeyHash: h, Key: d.Key})
+			}
+			continue
+		}
+		if k, ok := present[h]; ok {
+			out = append(out, RecheckRow{Kind: RecheckEqual, KeyHash: h, Key: k})
+		} else {
+			out = append(out, RecheckRow{Kind: RecheckAbsent, KeyHash: h})
+		}
+	}
+	return out, warnings, nil
 }
 
 // Summarize counts tables by status and listed rows by kind.

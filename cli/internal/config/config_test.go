@@ -101,3 +101,38 @@ func TestProfileHash(t *testing.T) {
 		t.Fatalf("hash md5: expected error, got %v", err)
 	}
 }
+
+func TestSourceTargetAndShowKeys(t *testing.T) {
+	path := writeConfig(t, strings.Join([]string{
+		"profiles:",
+		"  replica:",
+		"    source: env:PGICS_TEST_SOURCE",
+		"    target: postgresql://replica/app",
+		"    show_keys: [public.orders, audit.*]",
+	}, "\n"))
+	f, _, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.Select("replica")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGICS_TEST_SOURCE", " host=/tmp dbname=app ")
+	if got := p.ResolveSource(); got != "host=/tmp dbname=app" {
+		t.Fatalf("source: %q", got)
+	}
+	if got := p.ResolveTarget(); got != "postgresql://replica/app" {
+		t.Fatalf("target: %q", got)
+	}
+	if len(p.ShowKeys) != 2 || p.ShowKeys[1] != "audit.*" {
+		t.Fatalf("show_keys: %#v", p.ShowKeys)
+	}
+
+	for _, field := range []string{"source", "target"} {
+		bad := writeConfig(t, "profiles:\n  x:\n    "+field+": not-a-dsn\n")
+		if _, _, err := Load(bad); err == nil || !strings.Contains(err.Error(), field+" must be a connection string") {
+			t.Fatalf("%s: err = %v", field, err)
+		}
+	}
+}

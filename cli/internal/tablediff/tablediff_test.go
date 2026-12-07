@@ -90,3 +90,41 @@ func TestCompareRowsDuplicateKeys(t *testing.T) {
 		t.Fatalf("non-unique key kinds: %+v", got)
 	}
 }
+
+func TestBucketOf(t *testing.T) {
+	for _, tc := range []struct {
+		hash    string
+		buckets int
+		want    int
+	}{
+		{"0000000000000000", 1024, 0},
+		{"ffffffffffffffff", 1024, 1023},
+		{"ffffffffffffffff", MaxBuckets, MaxBuckets - 1},
+		{"8000000000000000", 2, 1},
+		{"7fffffffffffffff", 2, 0},
+		{"0040000000000000", 1024, 1}, // 2^54 = 2^64 / 1024
+		{"003fffffffffffff", 1024, 0},
+		{"ABCDEF0123456789", 1, 0},
+	} {
+		got, err := BucketOf(tc.hash, tc.buckets)
+		if err != nil || got != tc.want {
+			t.Errorf("BucketOf(%s, %d) = %d, %v; want %d", tc.hash, tc.buckets, got, err, tc.want)
+		}
+	}
+	// Refinement: bucket b of n holds buckets b*k .. b*k+k-1 of n*k.
+	for _, h := range []string{"0123456789abcdef", "fedcba9876543210", "00000000ffffffff"} {
+		b, _ := BucketOf(h, 3)
+		fine, _ := BucketOf(h, 3*7)
+		if fine/7 != b {
+			t.Errorf("%s: bucket %d of 3 but %d of 21", h, b, fine)
+		}
+	}
+	for _, bad := range []struct {
+		hash    string
+		buckets int
+	}{{"00", 4}, {"zz00000000000000", 4}, {"0000000000000000", 0}, {"0000000000000000", MaxBuckets + 1}} {
+		if _, err := BucketOf(bad.hash, bad.buckets); err == nil {
+			t.Errorf("BucketOf(%q, %d): no error", bad.hash, bad.buckets)
+		}
+	}
+}

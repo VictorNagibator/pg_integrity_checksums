@@ -32,7 +32,7 @@ CLI (`cd cli`):
 go test ./...
 go vet ./...
 go test ./internal/cli -run TestName
-PGICS_TEST_DSN="postgresql:///app?host=/tmp" go test ./internal/cli -run TestIntegration -v  # needs DB with extension
+PGICS_TEST_DSN="postgresql:///app?host=/tmp" go test ./internal/cli ./internal/mcpserver -run TestIntegration -v  # needs DB with extension
 ```
 
 Docs: `mkdocs build --strict` (deps in `requirements-docs.txt`, hash-pinned).

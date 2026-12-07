@@ -125,9 +125,9 @@ jobs:
         run: |
           cd cli
           if [ "${{ matrix.pg }}" = "16" ]; then
-            go test -count=1 -coverpkg=./... -coverprofile=coverage-integration.out ./internal/cli -run TestIntegration -v
+            go test -count=1 -coverpkg=./... -coverprofile=coverage-integration.out ./internal/cli ./internal/mcpserver -run TestIntegration -v
           else
-            go test -count=1 ./internal/cli -run TestIntegration -v
+            go test -count=1 ./internal/cli ./internal/mcpserver -run TestIntegration -v
           fi
 
       - name: Upload integration coverage

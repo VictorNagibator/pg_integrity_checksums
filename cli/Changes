@@ -2,6 +2,15 @@ Revision history for pg_integrity_checksums CLI
 
 Unreleased
 
+    - Feature: the mcp command serves the comparison of compare as an MCP
+      server on stdin/stdout, for AI agents.  Its tools are compare_tables
+      (status of every table), diff_table (missing, extra and changed rows
+      of one table, a page at a time) and recheck_rows (compares given rows
+      again, to tell rows in flight from real differences).  The databases
+      come from --source/--target or from the new source and target of a
+      profile; the agent never sees a connection string.  Key values are
+      returned only for the tables listed in --show-keys (or show_keys).
+      The CLI now depends on the official Go MCP SDK.
     - Fix: compare picked a single bucket for a table whose statistics say
       it is empty (reltuples and relpages 0) while it holds rows: a table
       never analyzed on PostgreSQL 12 and 13, or one vacuumed while empty

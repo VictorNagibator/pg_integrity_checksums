@@ -114,6 +114,22 @@ func runConfigShow(args []string, stdout, stderr io.Writer) int {
 	if p.DSN != "" && strings.HasPrefix(p.DSN, "env:") {
 		fmt.Fprintf(stdout, "dsn_source: %s\n", p.DSN)
 	}
+	// The mcp command's databases, only when the profile sets them.
+	for _, side := range []struct{ name, value, resolved string }{
+		{"source", p.Source, p.ResolveSource()},
+		{"target", p.Target, p.ResolveTarget()},
+	} {
+		if side.value == "" {
+			continue
+		}
+		fmt.Fprintf(stdout, "%s: %s\n", side.name, maskDSN(side.resolved))
+		if strings.HasPrefix(side.value, "env:") {
+			fmt.Fprintf(stdout, "%s_source: %s\n", side.name, side.value)
+		}
+	}
+	if len(p.ShowKeys) > 0 {
+		fmt.Fprintf(stdout, "show_keys: %s\n", strings.Join(p.ShowKeys, ", "))
+	}
 	fmt.Fprintf(stdout, "baseline: %s\n", valueOrDash(p.Baseline))
 	fmt.Fprintf(stdout, "output: %s\n", valueOrDash(p.Output))
 	fmt.Fprintf(stdout, "schema: %s\n", joinOrDash(p.Schemas))
@@ -136,8 +152,12 @@ func runConfigShow(args []string, stdout, stderr io.Writer) int {
 // validateProfileRuntime covers values that config.Load cannot validate
 // without the CLI parsers, such as durations and report formats.
 func validateProfileRuntime(name string, p config.Profile) error {
-	if strings.HasPrefix(p.DSN, "env:") && p.ResolveDSN() == "" {
-		return fmt.Errorf("profile %q: environment variable %s is empty", name, strings.TrimPrefix(p.DSN, "env:"))
+	for _, dsn := range []struct{ value, resolved string }{
+		{p.DSN, p.ResolveDSN()}, {p.Source, p.ResolveSource()}, {p.Target, p.ResolveTarget()},
+	} {
+		if strings.HasPrefix(dsn.value, "env:") && dsn.resolved == "" {
+			return fmt.Errorf("profile %q: environment variable %s is empty", name, strings.TrimPrefix(dsn.value, "env:"))
+		}
 	}
 	if p.Timeout != "" {
 		if _, err := profileDuration(p.Timeout); err != nil {

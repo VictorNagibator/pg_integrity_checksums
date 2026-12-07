@@ -114,3 +114,39 @@ profiles:
 		t.Fatalf("missing config: code=%d", code)
 	}
 }
+
+// TestConfigSourceTarget covers the mcp profile keys in config show and
+// validate: passwords masked, empty environment variables rejected.
+func TestConfigSourceTarget(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pgics.yaml")
+	text := `profiles:
+  replica:
+    source: env:PGICS_TEST_CFG_SOURCE
+    target: host=replica password=hunter2 dbname=app
+    show_keys: [public.orders, audit.*]
+`
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGICS_TEST_CFG_SOURCE", "postgresql://u:topsecret@primary/app")
+	code, out, errOut := runCLI("config", "show", "--config", path)
+	if code != 0 {
+		t.Fatalf("show: code=%d err=%q", code, errOut)
+	}
+	for _, want := range []string{"source: postgresql://u:***@primary/app\n", "source_source: env:PGICS_TEST_CFG_SOURCE\n",
+		"target: ", "show_keys: public.orders, audit.*\n"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("show missing %q: %q", want, out)
+		}
+	}
+	if strings.Contains(out, "topsecret") || strings.Contains(out, "hunter2") || strings.Contains(out, "target_source") {
+		t.Fatalf("show: %q", out)
+	}
+	if code, out, errOut := runCLI("config", "validate", "--config", path); code != 0 {
+		t.Fatalf("validate: code=%d out=%q err=%q", code, out, errOut)
+	}
+	t.Setenv("PGICS_TEST_CFG_SOURCE", "")
+	if code, _, errOut := runCLI("config", "validate", "--config", path); code != 2 || !strings.Contains(errOut, "PGICS_TEST_CFG_SOURCE is empty") {
+		t.Fatalf("empty source: code=%d err=%q", code, errOut)
+	}
+}

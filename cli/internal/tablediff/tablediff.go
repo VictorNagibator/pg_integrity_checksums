@@ -3,7 +3,11 @@
 // for the same table on two databases.
 package tablediff
 
-import "sort"
+import (
+	"encoding/hex"
+	"fmt"
+	"sort"
+)
 
 // Row difference kinds.
 const (
@@ -190,4 +194,25 @@ func unmatched(src, tgt []string) ([]string, []string) {
 	sort.Strings(restSrc)
 	sort.Strings(restTgt)
 	return restSrc, restTgt
+}
+
+// BucketOf returns the bucket of a key hash among buckets equal ranges of the
+// 64-bit hash space, as the extension assigns it (diff_bucket in
+// checksum_diff.c): floor(hash * buckets / 2^64).  keyHash is the hex form of
+// key_hash, 8 bytes big-endian.
+func BucketOf(keyHash string, buckets int) (int, error) {
+	if buckets < 1 || buckets > MaxBuckets {
+		return 0, fmt.Errorf("buckets must be between 1 and %d", MaxBuckets)
+	}
+	raw, err := hex.DecodeString(keyHash)
+	if err != nil || len(raw) != 8 {
+		return 0, fmt.Errorf("key hash %q is not 16 hex digits", keyHash)
+	}
+	var h uint64
+	for _, b := range raw {
+		h = h<<8 | uint64(b)
+	}
+	n := uint64(buckets)
+	hi, lo := h>>32, h&0xFFFFFFFF
+	return int((hi*n + (lo*n)>>32) >> 32), nil
 }

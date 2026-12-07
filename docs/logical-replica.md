@@ -250,3 +250,11 @@ tables=2 equal=1 different=1 only_in_source=0 only_in_target=0 schema_differs=0 
 
 It exits with code `1` when anything differs.  The catch-up check of step 2
 still applies: each side is read in its own snapshot.
+
+## Or let an AI agent do it
+
+[`pg_integrity_checksums mcp`](cli.md#mcp) serves the same comparison as MCP
+tools, so an agent can compare the tables, list the differing rows and
+check them again with `recheck_rows`, which tells rows that were still in
+flight from real differences.  The catch-up check of step 2 applies here
+too.

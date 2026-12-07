@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -294,5 +295,59 @@ func TestIntegrationCompareStatuses(t *testing.T) {
 	code, out, errOut = runCLI(append(args, "--max-rows", "0", "--buckets", "1", "--table", schema+".nopk")...)
 	if code != 1 || !strings.Contains(out, "  3 rows in the differing buckets; raise --max-rows to list them\n") {
 		t.Fatalf("--max-rows 0: code=%d out=%s err=%s", code, out, errOut)
+	}
+}
+
+// TestIntegrationCompareProfile runs compare with the source, target and
+// scope of a profile, and checks that flags override it.
+func TestIntegrationCompareProfile(t *testing.T) {
+	src, tgt, srcDSN, tgtDSN := compareTestDatabases(t)
+	ctx := context.Background()
+	schema := fmt.Sprintf("pgics_prof_%d", time.Now().UnixNano())
+	for _, db := range []*sql.DB{src, tgt} {
+		for _, q := range []string{
+			"CREATE SCHEMA " + schema,
+			"CREATE TABLE " + schema + ".a (id int PRIMARY KEY)",
+			"CREATE TABLE " + schema + ".b (id int PRIMARY KEY)",
+			"INSERT INTO " + schema + ".a SELECT generate_series(1, 10)",
+		} {
+			if _, err := db.ExecContext(ctx, q); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	defer src.ExecContext(ctx, "DROP SCHEMA "+schema+" CASCADE")
+	if _, err := tgt.ExecContext(ctx, "INSERT INTO "+schema+".b VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := filepath.Join(t.TempDir(), "pgics.yaml")
+	if err := os.WriteFile(cfg, []byte("profiles:\n  replica:\n"+
+		"    source: env:PGICS_TEST_CMP_SOURCE\n"+
+		"    target: env:PGICS_TEST_CMP_TARGET\n"+
+		"    schema: ["+schema+"]\n"+
+		"    exclude_table: ["+schema+".b]\n"+
+		"    format: junit\n"+ // a verify format: ignored by compare
+		"    show_ok: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGICS_TEST_CMP_SOURCE", srcDSN)
+	t.Setenv("PGICS_TEST_CMP_TARGET", tgtDSN)
+
+	// The profile leaves out b, the only table that differs.
+	code, out, errOut := runCLI("compare", "--config", cfg, "--profile", "replica", "--quiet")
+	if code != 0 || !strings.Contains(out, "EQUAL          "+schema+".a rows=10") || strings.Contains(out, ".b") {
+		t.Fatalf("profile: code=%d out=%s err=%s", code, out, errOut)
+	}
+	// --exclude-table replaces the profile's list, so b is compared.
+	code, out, errOut = runCLI("compare", "--config", cfg, "--profile", "replica", "--quiet", "--exclude-table", "none")
+	if code != 1 || !strings.Contains(out, "DIFFERENT      "+schema+".b") {
+		t.Fatalf("flag override: code=%d out=%s err=%s", code, out, errOut)
+	}
+	// --target overrides the profile: the source compared with itself.
+	code, out, errOut = runCLI("compare", "--config", cfg, "--profile", "replica", "--quiet",
+		"--exclude-table", "none", "--target", srcDSN, "--format", "json")
+	if code != 0 || !strings.Contains(out, `"different": 0`) {
+		t.Fatalf("--target override: code=%d out=%s err=%s", code, out, errOut)
 	}
 }

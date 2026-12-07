@@ -2,6 +2,10 @@ Revision history for pg_integrity_checksums CLI
 
 Unreleased
 
+    - Feature: compare accepts --config and --profile: source and target,
+      the scope, workers, timeouts, application_name, show_ok and format
+      (text or json) come from the profile, as for the mcp command.  Flags
+      override them.
     - Feature: three more tools of the mcp command.  check_prerequisites
       reports what makes equal data compare as different: extension
       versions, server encodings and, on a logical replication subscriber,

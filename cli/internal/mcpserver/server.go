@@ -54,7 +54,7 @@ const (
 
 const instructions = `Compares the tables of two PostgreSQL databases, "source" and "target", configured when this server was started (for example a primary and its logical replica, or a database and its restored dump), with the logical checksums of the pg_integrity_checksums extension.  Table data does not leave the servers; only checksums, counts and, for some tables, key values are returned.
 
-Workflow: call compare_tables for an overview; for each table with status "different", call diff_table to list the missing (source only), extra (target only) and changed rows; then call recheck_rows with their key_hash values to drop rows that were only in flight.  Each call reads each database in a new snapshot, and the two snapshots are taken independently, so on databases being written to (or a replica that is behind) recently changed rows show up as differences until recheck_rows confirms them.
+Workflow: call check_prerequisites first; when target is a logical replica, call wait_for_catchup after writes to source have stopped.  Then call compare_tables for an overview; for each table with status "different", call diff_table to list the missing (source only), extra (target only) and changed rows; then call recheck_rows with their key_hash values to drop rows that were only in flight.  Each call reads each database in a new snapshot, and the two snapshots are taken independently, so on databases being written to (or a replica that is behind) recently changed rows show up as differences until recheck_rows confirms them.  compare_sequences compares sequences, which table checksums do not cover.
 
 Statuses: equal, different, only_in_source, only_in_target, schema_differs (columns differ; rows are not compared), error (reason says why, for example a missing privilege or row-level security).  Key values are returned only for the tables the server was configured to show them for (keys_shown); otherwise use key_hash.`
 
@@ -100,6 +100,7 @@ func New(cfg Config) (*mcp.Server, *Server) {
 		Description: "Compare the rows of the given key hashes (from diff_table) again, in new snapshots.  A row that is now equal or absent on both sides was in flight; one that still differs is a real difference.",
 		Annotations: readOnly("Recheck rows"),
 	}, s.recheckRows)
+	s.addReplicaTools(srv, readOnly)
 	return srv, s
 }
 
@@ -128,9 +129,9 @@ func (ss *session) close() {
 	ss.target.Close()
 }
 
-// begin connects on first use (and after a failed attempt) and starts the
-// snapshot transaction of each side.  The caller holds s.call.
-func (s *Server) begin(ctx context.Context) (*session, error) {
+// connect opens the connections on first use, and again after a failed
+// attempt.  The caller holds s.call.
+func (s *Server) connect(ctx context.Context) error {
 	open := func(db **sql.DB, dsn, side string) error {
 		if *db != nil {
 			return nil
@@ -143,9 +144,15 @@ func (s *Server) begin(ctx context.Context) (*session, error) {
 		return nil
 	}
 	if err := open(&s.source, s.cfg.SourceDSN, "source"); err != nil {
-		return nil, err
+		return err
 	}
-	if err := open(&s.target, s.cfg.TargetDSN, "target"); err != nil {
+	return open(&s.target, s.cfg.TargetDSN, "target")
+}
+
+// begin connects and starts the snapshot transaction of each side.  The
+// caller holds s.call.
+func (s *Server) begin(ctx context.Context) (*session, error) {
+	if err := s.connect(ctx); err != nil {
 		return nil, err
 	}
 	source, err := pgdb.BeginCompare(ctx, s.source, s.cfg.Side)

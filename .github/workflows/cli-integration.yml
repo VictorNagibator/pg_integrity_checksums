@@ -110,7 +110,7 @@ jobs:
           PGDATA="$RUNNER_TEMP/pgdata"
           rm -rf "$PGDATA"
           "$PGBIN/initdb" -D "$PGDATA" -U postgres -A trust --no-sync
-          "$PGBIN/pg_ctl" -D "$PGDATA" -l "$PGDATA/server.log" -o "-p 5433" -w start
+          "$PGBIN/pg_ctl" -D "$PGDATA" -l "$PGDATA/server.log" -o "-p 5433 -c wal_level=logical" -w start
           "$PGBIN/createdb" -h 127.0.0.1 -p 5433 -U postgres cli_test
           "$PGBIN/psql" -h 127.0.0.1 -p 5433 -U postgres -d cli_test -c "CREATE EXTENSION pg_integrity_checksums"
           echo "PGDATA=$PGDATA" >> "$GITHUB_ENV"

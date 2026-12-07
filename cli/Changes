@@ -2,6 +2,14 @@ Revision history for pg_integrity_checksums CLI
 
 Unreleased
 
+    - Feature: three more tools of the mcp command.  check_prerequisites
+      reports what makes equal data compare as different: extension
+      versions, server encodings and, on a logical replication subscriber,
+      disabled subscriptions, tables not ready, and publications with a row
+      filter, a column list or without some operations.  wait_for_catchup
+      waits until the subscriptions' slots have confirmed the publisher's
+      current WAL position.  compare_sequences compares sequences
+      (extension 2.9.0 or later).
     - Feature: the mcp command serves the comparison of compare as an MCP
       server on stdin/stdout, for AI agents.  Its tools are compare_tables
       (status of every table), diff_table (missing, extra and changed rows

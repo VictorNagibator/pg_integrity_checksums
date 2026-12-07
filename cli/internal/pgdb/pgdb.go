@@ -679,6 +679,12 @@ func matchesSchema(patterns []string, schema string) bool {
 	return false
 }
 
+// MatchesTable reports whether schema.table matches one of the patterns, as
+// the --table and --exclude-table filters match them.
+func MatchesTable(patterns []string, schema, table string) bool {
+	return matchesTable(patterns, schema, table)
+}
+
 // matchesTable accepts both schema-qualified patterns (public.orders_*) and
 // bare table patterns (orders_*), which then match in every schema.
 func matchesTable(patterns []string, schema, table string) bool {

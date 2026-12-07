@@ -25,5 +25,5 @@ The integration suite is opt-in and needs a PostgreSQL database with the
 extension installed:
 
 ```bash
-PGICS_TEST_DSN="postgresql:///app?host=/tmp" go test ./internal/cli -run TestIntegration -v
+PGICS_TEST_DSN="postgresql:///app?host=/tmp" go test ./internal/cli ./internal/mcpserver -run TestIntegration -v
 ```

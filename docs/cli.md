@@ -114,6 +114,7 @@ pg_integrity_checksums capture   [--config FILE] [--profile NAME] [options]
 pg_integrity_checksums verify    [--config FILE] [--profile NAME] [options]
 pg_integrity_checksums diff      OLD.json NEW.json [options]
 pg_integrity_checksums compare   --source DSN --target DSN [options]
+pg_integrity_checksums mcp       [--profile NAME | --source DSN --target DSN] [options]
 pg_integrity_checksums show      FILE [options]
 pg_integrity_checksums update    [--config FILE] [--profile NAME] [options]
 pg_integrity_checksums doctor    [--config FILE] [--profile NAME] [options]
@@ -169,6 +170,10 @@ profiles:
     connect_timeout: 10s
     application_name: pg_integrity_checksums
     fail_on: changed
+  replica:                 # for the mcp command
+    source: env:PRIMARY_URL
+    target: env:REPLICA_URL
+    show_keys: [public.orders]
 ```
 
 ```bash
@@ -352,6 +357,72 @@ tables=2 equal=0 different=1 only_in_source=0 only_in_target=1 schema_differs=0 
 text report.  Exit code is `1` when anything differs (including tables only
 on one side, schema differences and per-table errors) unless `--no-fail` is
 given, `0` when the databases match and `2` for operational errors.
+
+### `mcp`
+
+Serves the comparison of `compare` to an AI agent as an
+[MCP](https://modelcontextprotocol.io) server on stdin and stdout: the agent
+starts the command, compares the tables, lists the rows that differ and
+checks them again.  The two databases are fixed when the server starts, from
+`--source` and `--target` or from the `source` and `target` of a profile, so
+the agent never sees a connection string.  Every tool only reads, in
+repeatable-read, read-only transactions; the extension (2.8.0 or later) is
+needed on both servers.
+
+```bash
+# Claude Code
+claude mcp add pgics -- pg_integrity_checksums mcp --profile replica
+```
+
+```json
+{ "mcpServers": { "pgics": {
+    "command": "pg_integrity_checksums",
+    "args": ["mcp", "--profile", "replica"] } } }
+```
+
+```yaml
+# .pgics.yaml
+profiles:
+  replica:
+    source: env:PRIMARY_URL
+    target: env:REPLICA_URL
+    schema: [public]
+    show_keys: [public.orders]
+    timeout: 5m
+```
+
+The tools:
+
+| Tool | Does |
+|---|---|
+| `compare_tables` | Compares every table of the scope (optionally narrowed by `tables` patterns) and reports its status, row counts and number of differing buckets.  Equal tables are only counted unless `include_equal` is set; `limit` caps the list. |
+| `diff_table` | Lists the missing, extra and changed rows of one table (`schema` and `name`), with their `key_hash`, a page at a time (`limit`, `cursor`).  `key` and `buckets` are as `--key` and `--buckets` of `compare`. |
+| `recheck_rows` | Compares the rows of up to 1000 `key_hash` values again, in new snapshots: `equal` or `absent` when the difference is gone, `missing`, `extra` or `changed` when it is still there. |
+
+- Each tool call reads each database in a new snapshot, and the two
+  snapshots are independent, as in `compare`.  On databases being written
+  to, recently changed rows show up as differences; `recheck_rows` tells
+  them from real ones.  On a logical replica, wait until the subscriber has
+  caught up first (see [Verifying a logical replica](logical-replica.md)).
+- **Key values are not returned by default.**  A key is the primary key as
+  record text, or the whole row for a table without one, and it would end up
+  in the agent's context.  `--show-keys` (or `show_keys` in the profile)
+  lists the `schema.table` patterns whose keys may be returned; other tables
+  are reported by `key_hash`.  A key hash is not a secret: a key from a small
+  range, such as an integer id, can be found from its hash by trying them
+  all.
+- `--schema`, `--exclude-schema`, `--table`, `--exclude-table` and
+  `--include-system` set the scope: the tools cannot see other tables.
+  `--workers`, `--timeout`, `--connect-timeout` and `--application-name`
+  (default `pg_integrity_checksums mcp`) apply to both connections.
+- `diff_table` reads the rows of the differing buckets only when they hold
+  at most `--max-rows` rows (default 100000); otherwise it returns the counts
+  and a hint to use more buckets.
+- Tool calls run one at a time; the server keeps one connection to each
+  database, opened on the first call.  It stops when the client closes
+  stdin, with exit code `0`.
+
+Flags override the profile, as for the other commands.
 
 ### `show`
 

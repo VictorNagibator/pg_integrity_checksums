@@ -137,15 +137,9 @@ func (s *CompareSide) Tables(ctx context.Context, scope baseline.Scope) ([]Compa
 		if c.Kind != baseline.ObjectTable {
 			continue
 		}
-		t := CompareTable{Candidate: c}
-		if t.Columns, err = s.columns(ctx, c.OID); err != nil {
-			return nil, fmt.Errorf("read columns of %s.%s: %w", c.Schema, c.Name, err)
-		}
-		if t.PrimaryKey, err = s.primaryKey(ctx, c.OID); err != nil {
-			return nil, fmt.Errorf("read primary key of %s.%s: %w", c.Schema, c.Name, err)
-		}
-		if t.EstimatedRows, err = s.estimatedRows(ctx, c.OID); err != nil {
-			return nil, fmt.Errorf("read row estimate of %s.%s: %w", c.Schema, c.Name, err)
+		t, err := s.describe(ctx, c)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, t)
 	}
@@ -153,6 +147,51 @@ func (s *CompareSide) Tables(ctx context.Context, scope baseline.Scope) ([]Compa
 		return nil, err
 	}
 	return out, nil
+}
+
+// Table looks up one table of the scope by schema and name, compared
+// exactly (not as a pattern).  ok is false when the scope has no such table.
+func (s *CompareSide) Table(ctx context.Context, scope baseline.Scope, schema, name string) (t CompareTable, ok bool, err error) {
+	scope.IncludeIndexes = false
+	scope.IncludeSequences = false
+	candidates, err := Discover(ctx, s.tx, scope)
+	if err != nil {
+		return CompareTable{}, false, err
+	}
+	for _, c := range candidates {
+		if c.Kind != baseline.ObjectTable || c.Schema != schema || c.Name != name {
+			continue
+		}
+		restoreSettings, err := pinSchemaHashSettings(ctx, s.tx)
+		if err != nil {
+			return CompareTable{}, false, err
+		}
+		if t, err = s.describe(ctx, c); err != nil {
+			return CompareTable{}, false, err
+		}
+		if err := restoreSettings(); err != nil {
+			return CompareTable{}, false, err
+		}
+		return t, true, nil
+	}
+	return CompareTable{}, false, nil
+}
+
+// describe reads the columns, primary key and row estimate of a table.  The
+// caller pins the settings that format_type() depends on.
+func (s *CompareSide) describe(ctx context.Context, c Candidate) (CompareTable, error) {
+	var err error
+	t := CompareTable{Candidate: c}
+	if t.Columns, err = s.columns(ctx, c.OID); err != nil {
+		return t, fmt.Errorf("read columns of %s.%s: %w", c.Schema, c.Name, err)
+	}
+	if t.PrimaryKey, err = s.primaryKey(ctx, c.OID); err != nil {
+		return t, fmt.Errorf("read primary key of %s.%s: %w", c.Schema, c.Name, err)
+	}
+	if t.EstimatedRows, err = s.estimatedRows(ctx, c.OID); err != nil {
+		return t, fmt.Errorf("read row estimate of %s.%s: %w", c.Schema, c.Name, err)
+	}
+	return t, nil
 }
 
 func (s *CompareSide) columns(ctx context.Context, oid int64) ([]string, error) {

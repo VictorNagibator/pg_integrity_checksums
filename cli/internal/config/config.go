@@ -51,6 +51,13 @@ type Profile struct {
 	Verbose              *bool    `yaml:"verbose"`
 	ConnectTimeout       string   `yaml:"connect_timeout"`
 	ApplicationName      string   `yaml:"application_name"`
+	// Source and Target are the two databases of the mcp command, as
+	// connection strings or env:NAME like DSN.
+	Source string `yaml:"source"`
+	Target string `yaml:"target"`
+	// ShowKeys lists schema.table patterns whose key values the mcp command
+	// may return; the keys of other tables are left out.
+	ShowKeys []string `yaml:"show_keys"`
 }
 
 // Load reads an explicit config file, PGICS_CONFIG, or the first default file
@@ -108,8 +115,10 @@ func normalizeProfile(p *Profile) {
 }
 
 func validate(name string, p Profile) error {
-	if p.DSN != "" && !strings.HasPrefix(p.DSN, "env:") && !strings.Contains(p.DSN, "=") && !strings.Contains(p.DSN, "://") {
-		return fmt.Errorf("profile %q: dsn must be a connection string", name)
+	for _, f := range []struct{ field, value string }{{"dsn", p.DSN}, {"source", p.Source}, {"target", p.Target}} {
+		if f.value != "" && !strings.HasPrefix(f.value, "env:") && !strings.Contains(f.value, "=") && !strings.Contains(f.value, "://") {
+			return fmt.Errorf("profile %q: %s must be a connection string", name, f.field)
+		}
 	}
 	if p.Workers != nil && *p.Workers < 0 {
 		return fmt.Errorf("profile %q: workers must be >= 0", name)
@@ -154,10 +163,24 @@ func (f *File) Select(name string) (Profile, error) {
 // ResolveDSN supports dsn: env:DATABASE_URL so secrets can stay in the
 // environment rather than in a committed config file.
 func (p Profile) ResolveDSN() string {
-	if strings.HasPrefix(p.DSN, "env:") {
-		return strings.TrimSpace(os.Getenv(strings.TrimPrefix(p.DSN, "env:")))
+	return resolve(p.DSN)
+}
+
+// ResolveSource is ResolveDSN for source.
+func (p Profile) ResolveSource() string {
+	return resolve(p.Source)
+}
+
+// ResolveTarget is ResolveDSN for target.
+func (p Profile) ResolveTarget() string {
+	return resolve(p.Target)
+}
+
+func resolve(value string) string {
+	if strings.HasPrefix(value, "env:") {
+		return strings.TrimSpace(os.Getenv(strings.TrimPrefix(value, "env:")))
 	}
-	return p.DSN
+	return value
 }
 
 // BaseDir is the directory containing the config file. Relative baseline and

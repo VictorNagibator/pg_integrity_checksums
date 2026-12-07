@@ -40,9 +40,11 @@ func (k keyMap) Set(value string) error {
 func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("compare", stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: pg_integrity_checksums compare --source DSN --target DSN [options]")
+		fmt.Fprintln(stderr, "usage: pg_integrity_checksums compare [--profile NAME | --source DSN --target DSN] [options]")
 		fs.PrintDefaults()
 	}
+	configPath := fs.String("config", "", "config file (default: .pgics.yaml)")
+	profileName := fs.String("profile", "", "config profile (source, target, scope, workers, timeouts)")
 	sourceDSN := fs.String("source", "", "connection string of the source database")
 	targetDSN := fs.String("target", "", "connection string of the target database")
 	connectTimeout := fs.Duration("connect-timeout", 0, "connect timeout")
@@ -68,8 +70,53 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return code
 	}
 
+	profile, _, err := loadProfile(*configPath, *profileName)
+	if err != nil {
+		return commandError(stderr, err)
+	}
+	set := flagSet(fs)
+	if !set["source"] {
+		*sourceDSN = profile.ResolveSource()
+	}
+	if !set["target"] {
+		*targetDSN = profile.ResolveTarget()
+	}
+	if !set["schema"] {
+		schemas = append(schemas, profile.Schemas...)
+	}
+	if !set["exclude-schema"] {
+		excludeSchemas = append(excludeSchemas, profile.ExcludeSchemas...)
+	}
+	if !set["table"] {
+		tables = append(tables, profile.Tables...)
+	}
+	if !set["exclude-table"] {
+		excludeTables = append(excludeTables, profile.ExcludeTables...)
+	}
+	*includeSystem = boolValue(set, "include-system", *includeSystem, profile.IncludeSystem)
+	*workers = intValue(set, "workers", *workers, profile.Workers)
+	*showOK = boolValue(set, "show-ok", *showOK, profile.ShowOK)
+	// A profile is shared with verify, whose formats include junit: only a
+	// format compare knows is taken from it.
+	if !set["format"] && (profile.Format == "text" || profile.Format == "json") {
+		*formatValue = profile.Format
+	}
+	if !set["timeout"] && profile.Timeout != "" {
+		if *timeout, err = profileDuration(profile.Timeout); err != nil {
+			return commandError(stderr, err)
+		}
+	}
+	if !set["connect-timeout"] && profile.ConnectTimeout != "" {
+		if *connectTimeout, err = profileDuration(profile.ConnectTimeout); err != nil {
+			return commandError(stderr, err)
+		}
+	}
+	if !set["application-name"] && profile.ApplicationName != "" {
+		*applicationName = profile.ApplicationName
+	}
+
 	if *sourceDSN == "" || *targetDSN == "" {
-		return commandError(stderr, errors.New("--source and --target are required"))
+		return commandError(stderr, errors.New("source and target are required (--source and --target, or source and target in the profile)"))
 	}
 	if *formatValue != "text" && *formatValue != "json" {
 		return commandError(stderr, fmt.Errorf("invalid --format %q (want text or json)", *formatValue))

@@ -48,3 +48,26 @@ func TestMCPArguments(t *testing.T) {
 		t.Errorf("bash completion does not know mcp: %s", out)
 	}
 }
+
+func TestCompareProfileArguments(t *testing.T) {
+	t.Setenv("PGICS_CONFIG", "")
+	t.Setenv("PGICS_PROFILE", "")
+	t.Chdir(t.TempDir())
+	cfg := filepath.Join(t.TempDir(), "pgics.yaml")
+	if err := os.WriteFile(cfg, []byte("profiles:\n  a:\n    source: host=/tmp\n  bad:\n    source: host=/tmp\n    target: host=/tmp\n    timeout: soon\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"compare"}, "source and target are required"},
+		{[]string{"compare", "--config", cfg, "--profile", "a"}, "source and target are required"},
+		{[]string{"compare", "--config", cfg, "--profile", "bad"}, "invalid profile duration"},
+		{[]string{"compare", "--profile", "x"}, `profile "x" requested but no config file was found`},
+	} {
+		if code, _, errOut := runCLI(tc.args...); code != 2 || !strings.Contains(errOut, tc.want) {
+			t.Errorf("%v: code=%d err=%q, want %q", tc.args, code, errOut, tc.want)
+		}
+	}
+}

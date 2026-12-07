@@ -113,7 +113,7 @@ pg_integrity_checksums config    validate|show [options]
 pg_integrity_checksums capture   [--config FILE] [--profile NAME] [options]
 pg_integrity_checksums verify    [--config FILE] [--profile NAME] [options]
 pg_integrity_checksums diff      OLD.json NEW.json [options]
-pg_integrity_checksums compare   --source DSN --target DSN [options]
+pg_integrity_checksums compare   [--profile NAME | --source DSN --target DSN] [options]
 pg_integrity_checksums mcp       [--profile NAME | --source DSN --target DSN] [options]
 pg_integrity_checksums show      FILE [options]
 pg_integrity_checksums update    [--config FILE] [--profile NAME] [options]
@@ -334,6 +334,11 @@ tables=2 equal=0 different=1 only_in_source=0 only_in_target=1 schema_differs=0 
   none (a changed row then shows up as a missing and an extra row).
   `--key schema.table=col1,col2` sets it per table; `--key schema.table=`
   selects the whole row.
+- `--profile` takes `source`, `target`, the scope (`schema`,
+  `exclude_schema`, `table`, `exclude_table`, `include_system`), `workers`,
+  `timeout`, `connect_timeout`, `application_name`, `show_ok` and `format`
+  (`text` or `json`; another value, such as verify's `junit`, is ignored)
+  from the profile, as the [`mcp`](#mcp) command does.  Flags override it.
 - A table whose columns (names and types, in order) differ is reported as
   `schema_differs` and not compared.  An error in one table (missing
   privilege, row-level security, unknown key column) is reported as `error`

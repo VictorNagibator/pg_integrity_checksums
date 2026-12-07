@@ -288,9 +288,11 @@ func TestIntegrationCompareStatuses(t *testing.T) {
 		t.Fatalf("unknown --key table: code=%d err=%s", code, errOut)
 	}
 
-	// --max-rows 0: bucket counts only.
-	code, out, errOut = runCLI(append(args, "--max-rows", "0", "--table", schema+".nopk")...)
-	if code != 1 || !strings.Contains(out, "  1 rows in the differing buckets; raise --max-rows to list them\n") {
+	// --max-rows 0: bucket counts only.  The bucket count is fixed: the
+	// automatic one comes from reltuples, which is 0 for a table never
+	// analyzed before PostgreSQL 14 and -1 since.
+	code, out, errOut = runCLI(append(args, "--max-rows", "0", "--buckets", "1", "--table", schema+".nopk")...)
+	if code != 1 || !strings.Contains(out, "  3 rows in the differing buckets; raise --max-rows to list them\n") {
 		t.Fatalf("--max-rows 0: code=%d out=%s err=%s", code, out, errOut)
 	}
 }

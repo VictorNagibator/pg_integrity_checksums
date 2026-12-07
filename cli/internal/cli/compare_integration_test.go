@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/compare"
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/pgdb"
 )
 
@@ -91,7 +92,7 @@ func TestIntegrationCompare(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("different: code=%d out=%s err=%s", code, out, errOut)
 	}
-	var report compareReport
+	var report compare.Report
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatal(err)
 	}

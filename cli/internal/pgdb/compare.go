@@ -201,9 +201,15 @@ func (s *CompareSide) estimatedRows(ctx context.Context, oid int64) (int64, erro
 	// pg_partition_tree() returns no rows for a table that is not
 	// partitioned, so the table itself is added; a partitioned table has
 	// no rows of its own and is filtered out by relkind.
+	//
+	// reltuples is -1 for a table never vacuumed or analyzed since
+	// PostgreSQL 14, but 0 (with relpages 0) before; a table vacuumed while
+	// empty and filled since also has 0 and 0.  Both are taken as unknown,
+	// like -1, or a large table would get a single bucket.  A table that is
+	// really empty is unknown too, which only costs some empty buckets.
 	var n float64
 	err := s.tx.QueryRowContext(ctx,
-		"SELECT COALESCE(sum(c.reltuples) FILTER (WHERE c.reltuples >= 0), -1)::float8 "+
+		"SELECT COALESCE(sum(c.reltuples) FILTER (WHERE c.reltuples > 0 OR (c.reltuples = 0 AND c.relpages > 0)), -1)::float8 "+
 			"FROM (SELECT $1::oid AS relid UNION SELECT relid FROM pg_partition_tree($1::oid::regclass)) t "+
 			"JOIN pg_class c ON c.oid = t.relid WHERE c.relkind IN ('r', 'm')", oid).Scan(&n)
 	if err != nil {

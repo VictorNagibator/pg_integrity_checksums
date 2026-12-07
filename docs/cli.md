@@ -334,7 +334,10 @@ tables=2 equal=0 different=1 only_in_source=0 only_in_target=1 schema_differs=0 
   privilege, row-level security, unknown key column) is reported as `error`
   and the other tables are still compared.
 - `--buckets` is the number of buckets per table; the default (0) aims at
-  about 64 rows per bucket from the planner estimate.  Rows are listed when
+  about 64 rows per bucket from the planner estimate, and uses 1024 when
+  there is none (the table was never analyzed, or its statistics say it is
+  empty).  For a large table without statistics, run `ANALYZE` first or
+  pass `--buckets`.  Rows are listed when
   the differing buckets of a table hold at most `--max-rows` rows (default
   10000); otherwise only the bucket counts are reported.
 - Each side is read in one repeatable-read, read-only transaction, but the

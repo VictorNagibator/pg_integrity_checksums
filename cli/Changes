@@ -1,6 +1,6 @@
 Revision history for pg_integrity_checksums CLI
 
-Unreleased
+0.8.0   2026-12-07
 
     - Feature: compare accepts --config and --profile: source and target,
       the scope, workers, timeouts, application_name, show_ok and format

@@ -18,40 +18,9 @@ EXTVERSION = $(shell sed -n "s/^default_version[[:space:]]*=[[:space:]]*'\([^']*
 # sql/ holds every versioned install script and every upgrade script between them.
 DATA = $(wildcard sql/$(EXTENSION)--*.sql)
 
-REGRESS = \
-	checksum_basic \
-	checksum_database \
-	checksum_index \
-	checksum_table \
-	checksum_stability \
-	checksum_parallel \
-	checksum_partition \
-	checksum_safety \
-	checksum_logical \
-	checksum_types \
-	checksum_crossversion \
-	checksum_catalog \
-	checksum_ddl \
-	checksum_access \
-	checksum_toast \
-	checksum_errors \
-	checksum_fnv64 \
-	checksum_fnv64_extra \
-	checksum_algorithms \
-	checksum_page_status \
-	checksum_portability \
-	checksum_strict \
-	checksum_physical_hints \
-	checksum_buffer_locks \
-	checksum_upgrade \
-	checksum_fastpath \
-	checksum_dbgroup \
-	checksum_security \
-	checksum_robustness \
-	checksum_visibility \
-	checksum_relations \
-	checksum_diff \
-	checksum_sequence
+# Every regression test in test/sql (with its test/expected/<name>.out), run in
+# alphabetical order; each test creates and drops its own objects.
+REGRESS = $(sort $(patsubst test/sql/%.sql,%,$(wildcard test/sql/*.sql)))
 
 # Vendored xxHash (XXH3), compiled into src/checksum_hash.c only.
 PG_CPPFLAGS = -I$(srcdir)/third_party

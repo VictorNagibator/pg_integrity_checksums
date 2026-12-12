@@ -13,7 +13,7 @@ Extension (all `make` targets accept `PG_CONFIG=/path/to/pg_config`):
 ```bash
 make && make install                     # build + install (PGXS)
 make installcheck                        # all regression tests (needs a running server; PGHOST/PGPORT/PGUSER)
-make installcheck REGRESS=checksum_types # one regression test
+make installcheck REGRESS=types          # one regression test
 make installcheck enable_tap_tests=yes PROVE=prove                          # + TAP tests (IPC::Run)
 make installcheck enable_tap_tests=yes PROVE=prove PROVE_TESTS=test/t/008_strict.pl  # one TAP test
 ./run_tests.sh                           # clean, build, install (via sudo), start server if needed, test
@@ -22,7 +22,7 @@ bench/run_bench.sh                       # benchmark; diff output between builds
 ```
 
 - The Makefile forces PGXS header dependency tracking (`override autodepend = yes`, files in `.deps/`), so editing `checksum_internal.h` rebuilds its dependents. Run `make clean` when switching `PG_CONFIG` (stale objects against other headers have crashed parallel workers).
-- A new regression test must be added to `REGRESS` in the `Makefile` (`test/sql/<name>.sql` + `test/expected/<name>.out`). Only update `test/expected/*.out` after reviewing `regression.diffs`; they must match byte for byte.
+- A regression test is a pair `test/sql/<name>.sql` + `test/expected/<name>.out`; `REGRESS` picks up every file in `test/sql` (alphabetical order, so tests must not depend on each other). Only update `test/expected/*.out` after reviewing `regression.diffs`; they must match byte for byte.
 - When switching between two PG installs, use `pg_ctl stop` + `pg_ctl start` from the other install; `pg_ctl restart` reuses the old binary from `postmaster.opts`.
 - `docs/testing.md` explains running TAP against a relocated copy of a PG install tree when the system install isn't writable.
 
@@ -43,7 +43,7 @@ The extension is split into translation units in `src/` sharing `src/checksum_in
 
 - **Pipeline** (table/index/database): lock relation(s) with `AccessShareLock` → take the statement/transaction snapshot → scan heap blocks or index pages, validating page/line-pointer/tuple structure (`checksum_validation.c`) and skipping invisible tuples → canonicalize values (logical) → fold into an order-independent accumulator → finalize.
 - **Aggregation**: physical = avalanche-mix + XOR (`ChecksumAccum`); logical = sum + count, `final = mix(sum) ^ mix(count)` (`ChecksumLogicalAccum`), so duplicates don't cancel. Both are order-independent, which is what lets serial, parallel and partitioned scans agree.
-- **Canonical encoding** (`checksum_types.c`): type tag from type *name* not OID; send function (or output function) bytes; recursive for arrays/composites/domains/ranges/multiranges; enum labels; normalized numeric; canonical NaN/-0; `reg*` types hashed by qualified object name; little-endian shape integers. A per-backend type cache plus "direct encodings" for common built-ins avoid fmgr calls — `checksum_fastpath` test verifies each direct encoding against the real send function.
+- **Canonical encoding** (`checksum_types.c`): type tag from type *name* not OID; send function (or output function) bytes; recursive for arrays/composites/domains/ranges/multiranges; enum labels; normalized numeric; canonical NaN/-0; `reg*` types hashed by qualified object name; little-endian shape integers. A per-backend type cache plus "direct encodings" for common built-ins avoid fmgr calls — `fastpath` test verifies each direct encoding against the real send function.
 - **Physical hashing** deliberately masks state that changes without data changes (page LSN, `pd_checksum`, `pd_flags`, `pd_prune_xid`, hint bits, LP_DEAD/garbage flags). Keep this in mind when touching page hashing (`test/t/009_physical_restart.pl`).
 - **Locking rule**: validation and visibility checks happen under a buffer share lock; logical hashing (detoast, send functions, index expression eval) runs with the buffer only pinned. Physical tuple hashing stays under the share lock.
 - **Index logical checksums** evaluate the index definition on visible heap rows rather than reading index pages; physical index checksums read pages. A serial `pg_database_logical_checksum` groups each table with its indexes to read the heap once, in a subtransaction, falling back to per-relation scans on error.

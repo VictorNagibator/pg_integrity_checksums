@@ -228,12 +228,12 @@ jobs:
 
       - name: Run regression tests with sanitizers
         run: |
-          # Every regression test except checksum_parallel, which exists to
+          # Every regression test except parallel, which exists to
           # start parallel workers: they are separate processes, and ASAN
           # reports them less reliably than the serial suite.  The test list
           # comes from the Makefile, so new tests are covered automatically.
           REGRESS="$(make -s PG_CONFIG="$PWD/pgsan/bin/pg_config" print-regress |
-                     tr ' ' '\n' | grep -vx 'checksum_parallel' | tr '\n' ' ')"
+                     tr ' ' '\n' | grep -vx 'parallel' | tr '\n' ' ')"
           echo "Sanitizer tests: $REGRESS"
           REGRESS_OPTS="--inputdir=test --dbname=contrib_regression --use-existing"
           PGHOST=/tmp PGPORT=55433 PGUSER="$(id -un)" \

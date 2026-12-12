@@ -98,7 +98,7 @@ change did not change a result.
 - `release/<version>` — release preparation.
 
 Every behavior change comes with a test: a regression test in `test/sql/` and
-`test/expected/` (listed in `REGRESS` in the `Makefile`), a TAP test in `test/t/`, or a Go
+`test/expected/` (the Makefile picks up every file in `test/sql`), a TAP test in `test/t/`, or a Go
 test in `cli/`.  A pull request without one needs a stated reason.  CI must be
 green before merge.
 

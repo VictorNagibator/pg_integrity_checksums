@@ -87,7 +87,7 @@ hash itself:
   `uuid`, and the raw bytes of `bytea` and of the text types.  `textsend()`
   converts to the client encoding, so the text types fall back to the real
   send function when that conversion would change the bytes.  The
-  `checksum_fastpath` regression test compares every direct encoding with the
+  `fastpath` regression test compares every direct encoding with the
   real send function.
 - **Row hashing.**  A scan deforms each row once, knows the live columns and
   their positions up front, keeps a per-column hint with the cache entry and

@@ -1,5 +1,6 @@
 # Build artifacts
 *.o
+.deps/
 *.so
 *.bc
 *.dll

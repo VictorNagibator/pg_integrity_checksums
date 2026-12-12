@@ -71,9 +71,10 @@ pip install --require-hashes -r requirements-docs.txt
 mkdocs serve        # CI runs: mkdocs build --strict
 ```
 
-PGXS does not track header dependencies: after changing
-`checksum_internal.h`, run `make clean` before building, or modules compiled
-against the old structure layouts are linked with the new ones.
+The Makefile turns on PGXS header dependency tracking (`.deps/`), so a
+change to `checksum_internal.h` rebuilds every module that includes it.  Run
+`make clean` after switching to another `PG_CONFIG`, since objects built
+against one server's headers must not be linked for another.
 
 For changes to a hot path, compare the old and the new build with the
 benchmark in `bench/` (see [Testing](docs/testing.md#benchmark)).  It also

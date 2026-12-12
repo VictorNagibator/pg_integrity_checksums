@@ -21,7 +21,7 @@ python3 .github/scripts/check_release_metadata.py   # version files agree
 bench/run_bench.sh                       # benchmark; diff output between builds: `result` column must be identical
 ```
 
-- PGXS does not track header dependencies: after editing `checksum_internal.h` run `make clean` first, or stale objects get linked against new struct layouts (has caused crashes in parallel workers).
+- The Makefile forces PGXS header dependency tracking (`override autodepend = yes`, files in `.deps/`), so editing `checksum_internal.h` rebuilds its dependents. Run `make clean` when switching `PG_CONFIG` (stale objects against other headers have crashed parallel workers).
 - A new regression test must be added to `REGRESS` in the `Makefile` (`sql/<name>.sql` + `expected/<name>.out`). Only update `expected/*.out` after reviewing `regression.diffs`; they must match byte for byte.
 - When switching between two PG installs, use `pg_ctl stop` + `pg_ctl start` from the other install; `pg_ctl restart` reuses the old binary from `postmaster.opts`.
 - `docs/testing.md` explains running TAP against a relocated copy of a PG install tree when the system install isn't writable.

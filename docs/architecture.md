@@ -236,7 +236,9 @@ The implementation is split into a small set of translation units in `src/`; ins
 | `checksum_table.c` | table checksums and partition helpers |
 | `checksum_index.c` | physical/logical index checksums and index scans |
 | `checksum_parallel.c` | dynamic shared-memory parallel execution |
-| `checksum_database.c` | database enumeration and database SQL entry points |
+| `checksum_database.c` | database enumeration, aggregation and database SQL entry points (aggregate and per-relation) |
+| `checksum_database_relation.c` | one relation of a database scan: locking, errors and skipped relations; dispatch of a range of relations (also used by parallel workers) |
+| `checksum_database_group.c` | grouped logical database scan: a table and its indexes in one heap pass, and the ordering that forms the groups |
 | `checksum_utility.c` | generic data/text checksum helpers |
 | `checksum_diff.c` | key bucket, row and block range checksums for locating differing rows |
 | `checksum_sequence.c` | logical sequence checksums (definition plus `last_value`/`is_called`) |
@@ -248,6 +250,7 @@ The implementation is split into a small set of translation units in `src/`; ins
 | `checksum_parallel.h` | shared-memory state and entry points of parallel scans |
 | `checksum_scan.h` | block sources and readers, heap and index block scans |
 | `checksum_relation.h` | table, index and database checksums shared between modules |
+| `checksum_database.h` | interfaces private to the three `checksum_database*.c` files |
 
 The split is a maintainability refactor, not a behavioral change.
 

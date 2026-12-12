@@ -80,6 +80,12 @@ ifdef enable_tap_tests
 TAP_TESTS = 1
 endif
 
+# Track header dependencies. PGXS only does this for servers configured with
+# --enable-depend; without it, editing checksum_internal.h leaves stale objects
+# linked against the old struct layouts. `override` keeps Makefile.global from
+# resetting it.
+override autodepend = yes
+
 PG_CONFIG ?= pg_config
 PGXS := $(shell $(PG_CONFIG) --pgxs)
 include $(PGXS)

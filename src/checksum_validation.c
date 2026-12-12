@@ -28,6 +28,9 @@
 #include "utils/syscache.h"
 
 #include "checksum_internal.h"
+#include "checksum_hash.h"
+#include "checksum_validation.h"
+#include "checksum_scan.h"
 
 /*-------------------------------------------------------------------------
  * Relation, page and tuple validation helpers

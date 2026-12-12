@@ -11,6 +11,7 @@
 #include "utils/builtins.h"
 
 #include "checksum_internal.h"
+#include "checksum_hash.h"
 
 /*-------------------------------------------------------------------------
  * UTILITY FUNCTIONS

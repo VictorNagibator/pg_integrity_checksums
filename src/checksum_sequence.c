@@ -28,6 +28,8 @@
 #include "utils/syscache.h"
 
 #include "checksum_internal.h"
+#include "checksum_hash.h"
+#include "checksum_validation.h"
 
 /*
  * The special space of a sequence page holds this magic number.  It is

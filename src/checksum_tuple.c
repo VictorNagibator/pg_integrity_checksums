@@ -18,6 +18,10 @@
 #include "utils/rel.h"
 
 #include "checksum_internal.h"
+#include "checksum_hash.h"
+#include "checksum_types.h"
+#include "checksum_validation.h"
+#include "checksum_tuple.h"
 
 /*-------------------------------------------------------------------------
  * TUPLE LEVEL FUNCTIONS (Physical and Logical)

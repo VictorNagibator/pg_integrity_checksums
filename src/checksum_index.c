@@ -33,6 +33,12 @@
 #include "utils/typcache.h"
 
 #include "checksum_internal.h"
+#include "checksum_hash.h"
+#include "checksum_types.h"
+#include "checksum_validation.h"
+#include "checksum_parallel.h"
+#include "checksum_scan.h"
+#include "checksum_relation.h"
 
 static uint64 pg_index_physical_checksum_common(Oid indexoid,
                                                 bool check_privileges,

@@ -227,7 +227,7 @@ The implementation is split into a small set of translation units in `src/`; ins
 | File | Responsibility |
 |---|---|
 | `pg_integrity_checksums.c` | module entry point, GUCs and shared worker/snapshot helpers |
-| `checksum_hash.c` | SQL hash entry points and accumulator finalizers; the FNV-1a, CRC-32C and combination primitives are inline functions in `checksum_internal.h`; XXH3 is compiled here from the vendored `third_party/xxhash/xxhash.h` |
+| `checksum_hash.c` | SQL hash entry points and accumulator finalizers; the FNV-1a, CRC-32C and combination primitives are inline functions in `checksum_hash.h`; XXH3 is compiled here from the vendored `third_party/xxhash/xxhash.h` |
 | `checksum_types.c` | canonical encoding for scalar, array, composite, range and multirange values |
 | `checksum_validation.c` | relation, page, line-pointer and tuple validation |
 | `checksum_page.c` | page checksum verification and canonical cell checksums |
@@ -240,7 +240,14 @@ The implementation is split into a small set of translation units in `src/`; ins
 | `checksum_utility.c` | generic data/text checksum helpers |
 | `checksum_diff.c` | key bucket, row and block range checksums for locating differing rows |
 | `checksum_sequence.c` | logical sequence checksums (definition plus `last_value`/`is_called`) |
-| `checksum_internal.h` | internal interfaces and state shared by the modules |
+| `checksum_internal.h` | core definitions every module uses: algorithms, accumulators, database scan items, PostgreSQL 12 compatibility, backend helpers |
+| `checksum_hash.h` | inline byte hashing, hash combination and accumulator steps |
+| `checksum_types.h` | canonical value encoding and per-column hashing hints |
+| `checksum_validation.h` | relation, page and tuple validation; page masking |
+| `checksum_tuple.h` | tuple lookup by TID and tuple/row hashing |
+| `checksum_parallel.h` | shared-memory state and entry points of parallel scans |
+| `checksum_scan.h` | block sources and readers, heap and index block scans |
+| `checksum_relation.h` | table, index and database checksums shared between modules |
 
 The split is a maintainability refactor, not a behavioral change.
 

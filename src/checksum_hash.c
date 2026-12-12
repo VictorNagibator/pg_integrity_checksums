@@ -4,7 +4,7 @@
  *    SQL hash entry points and order-independent aggregation
  *
  * The FNV-1a, CRC-32C and hash combination primitives, and the per-item
- * accumulator steps, are static inline functions in checksum_internal.h.
+ * accumulator steps, are static inline functions in checksum_hash.h.
  * XXH3 comes from the vendored xxHash library (third_party/xxhash).
  *
  *-------------------------------------------------------------------------
@@ -15,12 +15,13 @@
 #include "utils/builtins.h"
 
 #include "checksum_internal.h"
+#include "checksum_hash.h"
 
 /*
  * Compile xxHash into this translation unit only: XXH_INLINE_ALL makes all of
  * its functions static.  Streaming and the 32-bit/XXH64 variants are unused.
  * The library predates some of PostgreSQL's warning flags.  Inlining it into
- * every caller (through checksum_internal.h) made no measurable difference.
+ * every caller (through checksum_hash.h) made no measurable difference.
  */
 #define XXH_INLINE_ALL
 #define XXH_NO_STREAM

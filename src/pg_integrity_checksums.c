@@ -4,7 +4,8 @@
  *    Extension entry point and shared configuration helpers
  *
  * The checksum implementation is split across the checksum_*.c modules;
- * checksum_internal.h declares the interfaces they share.  This file owns
+ * checksum_internal.h holds the core definitions they all share, and each
+ * module's interface is in its own checksum_<module>.h.  This file owns
  * module loading, the extension GUCs and the common snapshot/worker helpers.
  *
  * Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group
@@ -26,6 +27,8 @@
 
 #include "pg_integrity_checksums.h"
 #include "checksum_internal.h"
+#include "checksum_hash.h"
+#include "checksum_types.h"
 
 PG_MODULE_MAGIC;
 

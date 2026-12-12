@@ -24,6 +24,11 @@
 #include "utils/rel.h"
 
 #include "checksum_internal.h"
+#include "checksum_hash.h"
+#include "checksum_validation.h"
+#include "checksum_tuple.h"
+#include "checksum_parallel.h"
+#include "checksum_scan.h"
 
 /* Check for interrupts once per this many blocks (must be a power of two). */
 #define SCAN_INTERRUPT_INTERVAL 64

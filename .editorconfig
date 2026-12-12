@@ -27,7 +27,7 @@ indent_style = space
 indent_size = 4
 
 # Expected regression output must match byte for byte.
-[expected/*.out]
+[test/expected/*.out]
 trim_trailing_whitespace = false
 insert_final_newline = unset
 

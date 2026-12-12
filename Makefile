@@ -8,29 +8,15 @@
 EXTENSION = pg_integrity_checksums
 MODULE_big = pg_integrity_checksums
 
-# Every translation unit in the split implementation.
-OBJS = \
-	pg_integrity_checksums.o \
-	checksum_hash.o \
-	checksum_types.o \
-	checksum_validation.o \
-	checksum_page.o \
-	checksum_tuple.o \
-	checksum_scan.o \
-	checksum_table.o \
-	checksum_index.o \
-	checksum_database.o \
-	checksum_parallel.o \
-	checksum_utility.o \
-	checksum_diff.o \
-	checksum_sequence.o
+# Every translation unit in src/.
+OBJS = $(patsubst %.c,%.o,$(wildcard src/*.c))
 
 # The control file is the single source of truth for the extension version;
 # the distribution archive name derives from it.
 EXTVERSION = $(shell sed -n "s/^default_version[[:space:]]*=[[:space:]]*'\([^']*\)'/\1/p" $(EXTENSION).control)
 
-# Every versioned install script and every upgrade script between them.
-DATA = $(wildcard $(EXTENSION)--*.sql)
+# sql/ holds every versioned install script and every upgrade script between them.
+DATA = $(wildcard sql/$(EXTENSION)--*.sql)
 
 REGRESS = \
 	checksum_basic \
@@ -67,11 +53,13 @@ REGRESS = \
 	checksum_diff \
 	checksum_sequence
 
-# Vendored xxHash (XXH3), compiled into checksum_hash.c only.
+# Vendored xxHash (XXH3), compiled into src/checksum_hash.c only.
 PG_CPPFLAGS = -I$(srcdir)/third_party
 
+# Regression tests live in test/sql and test/expected; results/ and
+# regression.diffs are still written to the top directory.
 REGRESS_OPTS = \
-    --inputdir=./ \
+    --inputdir=test \
     --load-extension=pg_integrity_checksums
 
 # TAP tests are opt-in: they need the PostgreSQL test modules and IPC::Run.
@@ -79,6 +67,9 @@ REGRESS_OPTS = \
 ifdef enable_tap_tests
 TAP_TESTS = 1
 endif
+
+# PGXS runs t/*.pl unless PROVE_TESTS names other files.
+PROVE_TESTS ?= test/t/*.pl
 
 # Track header dependencies. PGXS only does this for servers configured with
 # --enable-depend; without it, editing checksum_internal.h leaves stale objects

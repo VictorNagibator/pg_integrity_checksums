@@ -26,7 +26,7 @@ B=/tmp/pginst
 mkdir -p tmp_check
 TESTLOGDIR=$PWD/tmp_check/log TESTDATADIR=$PWD/tmp_check PGPORT=65432 \
 PATH="$B/bin:$PATH" PG_REGRESS=$B/lib/pgxs/src/test/regress/pg_regress \
-prove -I $B/lib/pgxs/src/test/perl -I . t/*.pl
+prove -I $B/lib/pgxs/src/test/perl -I . test/t/*.pl
 ```
 
 See [Continuous integration](#continuous-integration) for where these suites
@@ -172,8 +172,8 @@ CLI are released independently.
 1. In a `release/X.Y.Z` branch:
     - set `default_version` in `pg_integrity_checksums.control` and both
       versions in `META.json`;
-    - add `pg_integrity_checksums--X.Y.Z.sql` (the full install script) and
-      `pg_integrity_checksums--PREV--X.Y.Z.sql` (the upgrade script; it may
+    - add `sql/pg_integrity_checksums--X.Y.Z.sql` (the full install script) and
+      `sql/pg_integrity_checksums--PREV--X.Y.Z.sql` (the upgrade script; it may
       contain only a comment when no SQL object changes);
     - rename the `Unreleased` section of `Changes` to `X.Y.Z   YYYY-MM-DD`;
     - add the release to [Upgrading](upgrading.md), including any checksum

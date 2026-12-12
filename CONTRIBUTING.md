@@ -22,8 +22,11 @@ The repository contains:
 
 | Path | What |
 |---|---|
-| `*.c`, `*.h`, `*.sql`, `*.control` | the extension |
-| `sql/`, `expected/`, `t/` | regression and TAP tests |
+| `src/` | the extension's C sources |
+| `sql/`, `*.control` | install and upgrade scripts, control file |
+| `test/sql/`, `test/expected/` | regression tests |
+| `test/t/` | TAP tests |
+| `third_party/` | vendored code (xxHash) |
 | `bench/` | benchmark for performance changes |
 | `cli/` | the Go CLI and the GitHub Action (`cli/action.yml`) |
 | `docs/`, `mkdocs.yml` | the documentation site |
@@ -94,8 +97,8 @@ change did not change a result.
 - `chore/<topic>` — maintenance;
 - `release/<version>` — release preparation.
 
-Every behavior change comes with a test: a regression test in `sql/` and
-`expected/` (listed in `REGRESS` in the `Makefile`), a TAP test in `t/`, or a Go
+Every behavior change comes with a test: a regression test in `test/sql/` and
+`test/expected/` (listed in `REGRESS` in the `Makefile`), a TAP test in `test/t/`, or a Go
 test in `cli/`.  A pull request without one needs a stated reason.  CI must be
 green before merge.
 
@@ -140,7 +143,7 @@ The full release checklist is in [Releasing](docs/testing.md#releasing).
 
 - Keep each pull request focused on one change.
 - Add a regression test for every behavior change.
-- Update `expected/*.out` only after reviewing the actual diff. Run the tests,
+- Update `test/expected/*.out` only after reviewing the actual diff. Run the tests,
   inspect `results/` or `regression.diffs`, and confirm that the new output is
   correct.
 - Update the documentation in `docs/` and `Changes` (or `cli/Changes`) when
@@ -168,5 +171,5 @@ Breaking changes must be called out explicitly in `Changes` and in
 ## Code style
 
 Follow PostgreSQL C style and the conventions already used in
-`pg_integrity_checksums.c`. Keep functions focused, remove dead code, and document
+`src/`. Keep functions focused, remove dead code, and document
 non-obvious checksum semantics. Prefer clear names over abbreviations.

@@ -4,17 +4,13 @@ on:
   push:
     branches: [ main ]
     paths:
-      - "pg_integrity_checksums.c"
-      - "pg_integrity_checksums.h"
-      - "checksum_*.c"
-      - "checksum_*.h"
+      - "src/**"
+      - "third_party/**"
       - "Makefile"
       - "*.control"
-      - "pg_integrity_checksums--*.sql"
       - "META.json"
       - "sql/**"
-      - "expected/**"
-      - "t/**"
+      - "test/**"
       - "run_tests.sh"
       - "Dockerfile"
       - "docker/**"
@@ -22,17 +18,13 @@ on:
   pull_request:
     branches: [ main ]
     paths:
-      - "pg_integrity_checksums.c"
-      - "pg_integrity_checksums.h"
-      - "checksum_*.c"
-      - "checksum_*.h"
+      - "src/**"
+      - "third_party/**"
       - "Makefile"
       - "*.control"
-      - "pg_integrity_checksums--*.sql"
       - "META.json"
       - "sql/**"
-      - "expected/**"
-      - "t/**"
+      - "test/**"
       - "run_tests.sh"
       - "Dockerfile"
       - "docker/**"

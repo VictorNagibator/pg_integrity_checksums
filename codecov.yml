@@ -29,8 +29,7 @@ component_management:
     - component_id: extension
       name: Extension (C)
       paths:
-        - "*.c"
-        - "*.h"
+        - "src/**"
     - component_id: cli
       name: CLI (Go)
       paths:

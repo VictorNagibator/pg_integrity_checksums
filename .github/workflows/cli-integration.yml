@@ -7,24 +7,18 @@ on:
     paths:
       - "cli/**"
       - ".github/workflows/cli-integration.yml"
-      - "pg_integrity_checksums.c"
-      - "pg_integrity_checksums.h"
-      - "checksum_*.c"
-      - "checksum_*.h"
+      - "src/**"
+      - "third_party/**"
       - "Makefile"
       - "sql/**"
-      - "pg_integrity_checksums--*.sql"
   pull_request:
     paths:
       - "cli/**"
       - ".github/workflows/cli-integration.yml"
-      - "pg_integrity_checksums.c"
-      - "pg_integrity_checksums.h"
-      - "checksum_*.c"
-      - "checksum_*.h"
+      - "src/**"
+      - "third_party/**"
       - "Makefile"
       - "sql/**"
-      - "pg_integrity_checksums--*.sql"
   workflow_dispatch:
 
 permissions:

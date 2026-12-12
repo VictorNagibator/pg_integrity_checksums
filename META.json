@@ -10,7 +10,7 @@
    "provides": {
       "pg_integrity_checksums": {
          "abstract": "Checksum functions at page, cell, tuple, table, index and database level",
-         "file": "pg_integrity_checksums--2.9.2.sql",
+         "file": "sql/pg_integrity_checksums--2.9.2.sql",
          "docfile": "README.md",
          "version": "2.9.2"
       }

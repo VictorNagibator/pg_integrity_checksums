@@ -6,10 +6,10 @@ Usage: check_release_metadata.py [repo-root]
 For the version in pg_integrity_checksums.control this verifies that
 
   * META.json (version, provides.*.version and provides.*.file) agrees;
-  * the install script pg_integrity_checksums--<version>.sql exists;
+  * the install script sql/pg_integrity_checksums--<version>.sql exists;
   * the newest section of Changes is for that version and is not empty;
   * an upgrade script from the previous Changes version exists
-    (pg_integrity_checksums--<previous>--<version>.sql).
+    (sql/pg_integrity_checksums--<previous>--<version>.sql).
 
 Between releases the newest section may be headed "Unreleased" instead: when
 the control version has no section of its own yet, that section stands for
@@ -54,13 +54,13 @@ def main() -> int:
         problems.append(
             f"META.json provides version {provides['version']} != {version}"
         )
-    if provides["file"] != f"{EXT}--{version}.sql":
+    if provides["file"] != f"sql/{EXT}--{version}.sql":
         problems.append(
-            f"META.json provides file {provides['file']} != {EXT}--{version}.sql"
+            f"META.json provides file {provides['file']} != sql/{EXT}--{version}.sql"
         )
 
-    if not (root / f"{EXT}--{version}.sql").is_file():
-        problems.append(f"missing install script {EXT}--{version}.sql")
+    if not (root / "sql" / f"{EXT}--{version}.sql").is_file():
+        problems.append(f"missing install script sql/{EXT}--{version}.sql")
 
     lines = (root / "Changes").read_text().splitlines()
     headers = [
@@ -97,7 +97,7 @@ def main() -> int:
 
             if len(headers) > 1:
                 previous = headers[1][1]
-                upgrade = f"{EXT}--{previous}--{version}.sql"
+                upgrade = f"sql/{EXT}--{previous}--{version}.sql"
                 if not (root / upgrade).is_file():
                     problems.append(f"missing upgrade script {upgrade}")
 

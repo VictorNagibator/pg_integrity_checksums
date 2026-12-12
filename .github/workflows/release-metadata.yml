@@ -11,7 +11,7 @@ on:
       - "*.control"
       - "META.json"
       - "Changes"
-      - "pg_integrity_checksums--*.sql"
+      - "sql/pg_integrity_checksums--*.sql"
       - ".github/scripts/check_release_metadata.py"
       - ".github/workflows/release-metadata.yml"
   pull_request:
@@ -19,7 +19,7 @@ on:
       - "*.control"
       - "META.json"
       - "Changes"
-      - "pg_integrity_checksums--*.sql"
+      - "sql/pg_integrity_checksums--*.sql"
       - ".github/scripts/check_release_metadata.py"
       - ".github/workflows/release-metadata.yml"
   workflow_dispatch:

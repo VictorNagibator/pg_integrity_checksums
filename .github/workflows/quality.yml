@@ -12,7 +12,6 @@ on:
       - "sql/**"
       - "test/**"
       - "run_tests.sh"
-      - "Dockerfile"
       - "docker/**"
       - ".github/workflows/quality.yml"
   pull_request:
@@ -26,7 +25,6 @@ on:
       - "sql/**"
       - "test/**"
       - "run_tests.sh"
-      - "Dockerfile"
       - "docker/**"
       - ".github/workflows/quality.yml"
   workflow_dispatch:

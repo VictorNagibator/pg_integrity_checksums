@@ -5,7 +5,7 @@
 <!--
 The PR title becomes the squash commit, so it must follow Conventional
 Commits, for example `fix(extension): ...` or `feat(cli): ...`.
-See CONTRIBUTING.md.
+See .github/CONTRIBUTING.md.
 -->
 
 Closes #

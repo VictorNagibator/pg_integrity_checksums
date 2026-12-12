@@ -332,8 +332,18 @@ Older CLI releases cannot read v2 baselines created with `--hash fnv64`; the
 
 The extension was renamed in 2.0.0 to avoid confusion with PostgreSQL's core
 `pg_checksums` utility.  PostgreSQL has no `ALTER EXTENSION ... RENAME`, so
-migrate by reinstalling the extension and updating the GUC prefix.  See
-[MIGRATION.md](https://github.com/VictorNagibator/pg_integrity_checksums/blob/main/MIGRATION.md) for the full checklist:
+migrate by dropping the old extension, creating the new one and updating the
+GUC prefix.
+
+Before you start:
+
+- Take a backup or make sure the database can be restored.
+- Update any scripts that install or configure the extension.
+- Update `pg_checksums.workers` and `pg_checksums.strict` settings to
+  `pg_integrity_checksums.workers` and `pg_integrity_checksums.strict`.
+- Check for objects that depend on the extension functions before dropping it.
+
+Then reinstall:
 
 ```sql
 DROP EXTENSION pg_checksums;
@@ -354,3 +364,16 @@ SQL function names and checksum values are unchanged, so existing logical and
 physical baselines remain valid.  If `DROP EXTENSION` fails because of
 dependent objects, remove or recreate those dependencies explicitly rather
 than using `CASCADE` without review.
+
+Both extensions define the same SQL function names, so they cannot coexist in
+the same database and schema.  After the migration, check the installed
+version with:
+
+```sql
+SELECT extversion
+FROM pg_extension
+WHERE extname = 'pg_integrity_checksums';
+```
+
+The old `pg_checksums` 1.3.x release remains available from its previous PGXN
+release and git tag for users that still need the old extension name.

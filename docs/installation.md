@@ -55,7 +55,7 @@ psql -h localhost -U postgres -d demo \
 To build an image for another PostgreSQL major version locally:
 
 ```bash
-docker build --build-arg PG_MAJOR=17 -t pg-integrity-checksums:pg17 .
+docker build -f docker/Dockerfile --build-arg PG_MAJOR=17 -t pg-integrity-checksums:pg17 .
 ```
 
 Images are built by the

@@ -152,7 +152,7 @@ such relations with a warning; do not use that value for monitoring.  See
 - [Troubleshooting](docs/troubleshooting.md)
 - [CLI changelog](cli/Changes)
 - [Extension changelog](Changes)
-- [Migration from 1.x](MIGRATION.md)
+- [Migration from 1.x](docs/upgrading.md#from-pg_checksums-1x)
 
 ## Compatibility
 
@@ -163,7 +163,7 @@ and [Concepts](docs/concepts.md) for selection guidance.
 
 ## Support
 
-- [Contributing](CONTRIBUTING.md)
-- [Security policy](SECURITY.md)
-- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Contributing](.github/CONTRIBUTING.md)
+- [Security policy](.github/SECURITY.md)
+- [Code of Conduct](.github/CODE_OF_CONDUCT.md)
 - [License](LICENSE)

@@ -731,7 +731,7 @@ A row hashes its column hashes in order, as little-endian bytes.  "Continuing"
 means the CRC-32C register for `crc32c`, so for it every sequence of steps
 equals one CRC-32C over the concatenation of their bytes (as with FNV-1a);
 for `xxh3` it means the previous result is the seed of the next XXH3 call.
-The `checksum_fastpath` regression test recomputes cell and tuple checksums
+The `fastpath` regression test recomputes cell and tuple checksums
 from these rules with `pg_data_checksum` and the types' send functions, for
 every algorithm.
 

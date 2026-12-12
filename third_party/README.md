@@ -7,4 +7,4 @@
 `xxhash.h` sha256: `17973c0dc49d9854ca26caa191f0e12f7a424b68858d9a78de3860d959d85e4b`.
 
 Changing the vendored version must not change any `xxh3` value; the
-`checksum_algorithms` regression test pins known answers.
+`algorithms` regression test pins known answers.

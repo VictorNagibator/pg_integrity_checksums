@@ -38,6 +38,8 @@
 #endif
 
 #include "checksum_internal.h"
+#include "checksum_hash.h"
+#include "checksum_types.h"
 
 /*-------------------------------------------------------------------------
  * Type metadata cache

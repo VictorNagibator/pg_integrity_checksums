@@ -39,7 +39,7 @@ Docs: `mkdocs build --strict` (deps in `requirements-docs.txt`, hash-pinned).
 
 ## Architecture
 
-The extension is split into translation units in `src/` sharing `src/checksum_internal.h` (the source-layout table is in `docs/architecture.md`). Key cross-file ideas:
+The extension is split into translation units in `src/`: `checksum_internal.h` holds the core shared definitions and each module's interface is in its own `checksum_<module>.h`, included only by the files that use it (the source-layout table is in `docs/architecture.md`). Key cross-file ideas:
 
 - **Pipeline** (table/index/database): lock relation(s) with `AccessShareLock` → take the statement/transaction snapshot → scan heap blocks or index pages, validating page/line-pointer/tuple structure (`checksum_validation.c`) and skipping invisible tuples → canonicalize values (logical) → fold into an order-independent accumulator → finalize.
 - **Aggregation**: physical = avalanche-mix + XOR (`ChecksumAccum`); logical = sum + count, `final = mix(sum) ^ mix(count)` (`ChecksumLogicalAccum`), so duplicates don't cancel. Both are order-independent, which is what lets serial, parallel and partitioned scans agree.

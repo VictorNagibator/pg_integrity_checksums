@@ -20,6 +20,10 @@
 #include "utils/snapmgr.h"
 
 #include "checksum_internal.h"
+#include "checksum_hash.h"
+#include "checksum_parallel.h"
+#include "checksum_scan.h"
+#include "checksum_relation.h"
 
 /*-------------------------------------------------------------------------
  * PARALLEL SCAN IMPLEMENTATION

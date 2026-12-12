@@ -57,6 +57,12 @@
 #include "utils/tuplestore.h"
 
 #include "checksum_internal.h"
+#include "checksum_hash.h"
+#include "checksum_types.h"
+#include "checksum_validation.h"
+#include "checksum_tuple.h"
+#include "checksum_parallel.h"
+#include "checksum_scan.h"
 
 /*
  * Upper bound for the number of buckets.  The bucket function keeps one

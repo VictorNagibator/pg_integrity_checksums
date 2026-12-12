@@ -22,6 +22,12 @@
 #include "utils/rel.h"
 
 #include "checksum_internal.h"
+#include "checksum_hash.h"
+#include "checksum_validation.h"
+#include "checksum_tuple.h"
+#include "checksum_parallel.h"
+#include "checksum_scan.h"
+#include "checksum_relation.h"
 
 static uint64 pg_table_physical_checksum_common(Oid reloid,
                                                 bool include_header,

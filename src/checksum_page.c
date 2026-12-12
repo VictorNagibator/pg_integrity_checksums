@@ -21,6 +21,10 @@
 #include "utils/tuplestore.h"
 
 #include "checksum_internal.h"
+#include "checksum_hash.h"
+#include "checksum_types.h"
+#include "checksum_validation.h"
+#include "checksum_tuple.h"
 
 /*
  * checksum_impl.h holds the data checksum algorithm, so an extension can

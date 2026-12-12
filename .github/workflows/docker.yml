@@ -5,12 +5,13 @@ on:
     tags: [ 'v*' ]
   pull_request:
     paths:
-      - 'Dockerfile'
       - '.dockerignore'
       - 'docker/**'
       - 'Makefile'
-      - 'pg_integrity_checksums*'
-      - 'checksum_*'
+      - '*.control'
+      - 'src/**'
+      - 'sql/**'
+      - 'third_party/**'
       - '.github/workflows/docker.yml'
   workflow_dispatch:
 
@@ -73,7 +74,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
-          file: ./Dockerfile
+          file: ./docker/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           build-args: |
@@ -94,7 +95,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build local image
-        run: docker build --build-arg PG_MAJOR=${{ matrix.pg }} -t pg-integrity-checksums:smoke .
+        run: docker build -f docker/Dockerfile --build-arg PG_MAJOR=${{ matrix.pg }} -t pg-integrity-checksums:smoke .
 
       - name: Run image and verify extension
         run: |

@@ -177,7 +177,7 @@ CLI are released independently.
       contain only a comment when no SQL object changes);
     - rename the `Unreleased` section of `Changes` to `X.Y.Z   YYYY-MM-DD`;
     - add the release to [Upgrading](upgrading.md), including any checksum
-      value change, and update the supported versions in `SECURITY.md`.
+      value change, and update the supported versions in `.github/SECURITY.md`.
 2. Open a pull request.  The Release Metadata workflow checks the version
    files; you can run it locally with
    `python3 .github/scripts/check_release_metadata.py`.
@@ -204,7 +204,7 @@ also be run locally to inspect the archive.
 
 1. Rename the `Unreleased` section of `cli/Changes` to `X.Y.Z   YYYY-MM-DD`
    and update the version examples in [CLI](cli.md) (installation, GitHub
-   Action) and the supported versions in `SECURITY.md`.
+   Action) and the supported versions in `.github/SECURITY.md`.
 2. After the merge, tag `main` with `cli-vX.Y.Z` and push the tag.
 
 The CLI Release workflow builds the binaries with the version stamped in,

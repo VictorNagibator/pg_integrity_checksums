@@ -2,6 +2,7 @@
 
 # Build a PostgreSQL image with pg_integrity_checksums installed and enabled in
 # the default database.  Override PG_MAJOR for another supported image.
+# Build from the repository root: docker build -f docker/Dockerfile .
 ARG PG_MAJOR=16
 
 # Base images, pinned by digest (OpenSSF Scorecard: Pinned-Dependencies).

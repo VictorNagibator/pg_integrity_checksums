@@ -42,9 +42,9 @@ updates:
       day: monday
     open-pull-requests-limit: 3
 
-  # Pinned postgres:N@sha256 base images of the extension image (Dockerfile).
+  # Pinned postgres:N@sha256 base images of the extension image (docker/Dockerfile).
   - package-ecosystem: docker
-    directory: /
+    directory: /docker
     commit-message:
       prefix: "chore(deps)"
     schedule:

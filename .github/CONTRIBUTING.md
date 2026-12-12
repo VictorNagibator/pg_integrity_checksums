@@ -30,8 +30,9 @@ The repository contains:
 | `bench/` | benchmark for performance changes |
 | `cli/` | the Go CLI and the GitHub Action (`cli/action.yml`) |
 | `docs/`, `mkdocs.yml` | the documentation site |
-| `Dockerfile`, `docker/` | the PostgreSQL image with the extension |
-| `.github/` | workflows, release scripts and templates |
+| `docker/` | the PostgreSQL image with the extension |
+| `demo/` | the recorded terminal demo in the README |
+| `.github/` | workflows, release scripts, templates, this guide, the security policy and the code of conduct |
 
 Build and install:
 
@@ -80,7 +81,7 @@ change to `checksum_internal.h` rebuilds every module that includes it.  Run
 against one server's headers must not be linked for another.
 
 For changes to a hot path, compare the old and the new build with the
-benchmark in `bench/` (see [Testing](docs/testing.md#benchmark)).  It also
+benchmark in `bench/` (see [Testing](../docs/testing.md#benchmark)).  It also
 prints every checksum value, so it doubles as a check that a performance
 change did not change a result.
 
@@ -137,7 +138,7 @@ Tags are created only from `main` after the relevant CI is green:
 - `cli-vX.Y.Z` for CLI releases;
 - `vX.Y.Z` for extension releases.
 
-The full release checklist is in [Releasing](docs/testing.md#releasing).
+The full release checklist is in [Releasing](../docs/testing.md#releasing).
 
 ## Pull requests
 
@@ -166,7 +167,7 @@ first and describe:
 - which release and version should contain it.
 
 Breaking changes must be called out explicitly in `Changes` and in
-[Upgrading](docs/upgrading.md#which-upgrades-change-checksum-values).
+[Upgrading](../docs/upgrading.md#which-upgrades-change-checksum-values).
 
 ## Code style
 

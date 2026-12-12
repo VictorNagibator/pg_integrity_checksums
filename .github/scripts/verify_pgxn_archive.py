@@ -28,9 +28,10 @@ def main() -> int:
         "LICENSE",
         "README.md",
         "pg_integrity_checksums.control",
-        f"pg_integrity_checksums--{version}.sql",
-        "pg_integrity_checksums.c",
-        "pg_integrity_checksums.h",
+        f"sql/pg_integrity_checksums--{version}.sql",
+        "src/pg_integrity_checksums.c",
+        "src/pg_integrity_checksums.h",
+        "src/checksum_internal.h",
     }
 
     try:

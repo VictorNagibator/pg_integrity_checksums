@@ -222,7 +222,7 @@ every fork of a relation.
 
 ## Source layout
 
-The implementation is split into a small set of translation units:
+The implementation is split into a small set of translation units in `src/`; install and upgrade scripts are in `sql/`, tests in `test/` (`test/sql` + `test/expected` for regression, `test/t` for TAP).
 
 | File | Responsibility |
 |---|---|

@@ -27,7 +27,7 @@ Closes #
 
 ## Checklist
 
-- [ ] Tests added or updated; `expected/*.out` reviewed before committing
+- [ ] Tests added or updated; `test/expected/*.out` reviewed before committing
 - [ ] Documentation in `docs/` updated for user-visible changes
 - [ ] `Changes` (extension) or `cli/Changes` (CLI) updated
 - [ ] New SQL objects: install script, upgrade script, `.control` and `META.json`

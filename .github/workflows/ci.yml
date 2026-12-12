@@ -37,6 +37,8 @@ on:
       - "Dockerfile"
       - "docker/**"
       - ".github/workflows/ci.yml"
+  # Manual runs use the full 12-19 matrix (pull requests run only 12, 16, 19).
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -274,7 +276,8 @@ jobs:
         run: cat tmp_check/log/regress_log_* 2>/dev/null || true
 
   # macOS - full PostgreSQL version matrix (12 - 19).
-  # Homebrew ships bottles for 14-18. PostgreSQL 12, 13, and 19 are compiled
+  # Homebrew ships bottles for 15-18. PostgreSQL 12, 13, 14 (disabled in
+  # Homebrew on 2026-11-30, end of upstream support) and 19 are compiled
   # from source (the matching source tree is downloaded anyway for its TAP
   # Perl modules). Homebrew's PostgreSQL is built without --enable-tap-tests, so the
   # TAP Perl modules are not installed. We download the matching PostgreSQL
@@ -296,7 +299,7 @@ jobs:
 
       - name: Install Perl, bison and flex
         run: |
-          # bison/flex are needed to build PostgreSQL 12/13 from the source
+          # bison/flex are needed to build PostgreSQL 12-14 from the source
           # archive below (it does not ship the generated parser files); the
           # Homebrew versions are keg-only, hence the PATH updates.
           brew install perl bison flex
@@ -306,8 +309,8 @@ jobs:
             echo "$(brew --prefix flex)/bin"
           } >> "$GITHUB_PATH"
 
-      - name: Install PostgreSQL ${{ matrix.pg_version }} (Homebrew, 14-18)
-        if: matrix.pg_version >= 14 && matrix.pg_version <= 18
+      - name: Install PostgreSQL ${{ matrix.pg_version }} (Homebrew, 15-18)
+        if: matrix.pg_version >= 15 && matrix.pg_version <= 18
         run: |
           brew install postgresql@${{ matrix.pg_version }}
           echo "PG_CONFIG=$(brew --prefix postgresql@${{ matrix.pg_version }})/bin/pg_config" >> "$GITHUB_ENV"
@@ -331,8 +334,8 @@ jobs:
           echo "PG_SRC=$RUNNER_TEMP/postgres-REL_${{ matrix.pg_version }}_STABLE" >> "$GITHUB_ENV"
           echo "TAP_PERL_DIR=$RUNNER_TEMP/postgres-REL_${{ matrix.pg_version }}_STABLE/src/test/perl" >> "$GITHUB_ENV"
 
-      - name: Build and install PostgreSQL ${{ matrix.pg_version }} from source (12, 13, 19)
-        if: matrix.pg_version < 14 || matrix.pg_version == 19
+      - name: Build and install PostgreSQL ${{ matrix.pg_version }} from source (12, 13, 14, 19)
+        if: matrix.pg_version < 15 || matrix.pg_version == 19
         run: |
           PREFIX="$RUNNER_TEMP/pg-${{ matrix.pg_version }}"
           cd "$PG_SRC"

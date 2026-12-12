@@ -7,9 +7,10 @@ end_of_line = lf
 insert_final_newline = true
 trim_trailing_whitespace = true
 
-# PostgreSQL C style: tabs, 4 columns wide.
+# PostgreSQL C style (brace placement, declarations), but indented with
+# 4 spaces: the sources contain no tabs.
 [*.{c,h}]
-indent_style = tab
+indent_style = space
 indent_size = 4
 
 [{Makefile,*.mk}]

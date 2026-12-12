@@ -62,7 +62,7 @@ CLI (`cli/internal/`): `cli` (command dispatch, flags, output/JUnit; stdout is d
 
 ## Conventions
 
-- PostgreSQL C style, tabs (4 wide); keep it building on PG 12 (see `lnext_compat` and `PG_VERSION_NUM` guards in `checksum_internal.h`) and without new warnings.
+- PostgreSQL C style, but indented with 4 spaces (no tabs; `.editorconfig` agrees); keep it building on PG 12 (see `lnext_compat` and `PG_VERSION_NUM` guards in `checksum_internal.h`) and without new warnings.
 - Branches: `feat/`, `fix/`, `docs/`, `test/`, `refactor/`, `ci/`, `chore/`, `release/`. Conventional Commits for commits and PR titles (`fix(extension): ...`, `feat(cli): ...`); squash merge; no direct commits to `main`.
 - Every behavior change gets a regression test. Don't commit `*.o`, `*.so` or test output.
 - CI on PRs runs PG 12, 16 and 19; **CI Gate** is the single required check.

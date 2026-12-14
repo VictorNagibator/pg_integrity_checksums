@@ -504,17 +504,17 @@ func SchemaHashesComparable(a, b *Baseline) bool {
 	return a.EffectiveSchemaHashVersion() == b.EffectiveSchemaHashVersion()
 }
 
-// CompareBaselines is Compare for two whole baselines. When their schema
+// DiffBaselines is Compare for two whole baselines. When their schema
 // hashes were computed differently, the hashes are ignored (as Compare
 // already does for objects without one) and comparable is false, so the
 // caller can tell the user that schema changes were not checked.
-func CompareBaselines(oldB, newB *Baseline) (changes []Change, summary Summary, comparable bool) {
+func DiffBaselines(oldB, newB *Baseline) (changes []Change, summary Summary, comparable bool) {
 	comparable = SchemaHashesComparable(oldB, newB)
 	if comparable {
-		changes, summary = Compare(oldB.Objects, newB.Objects)
+		changes, summary = Diff(oldB.Objects, newB.Objects)
 		return changes, summary, true
 	}
-	changes, summary = Compare(withoutSchemaHashes(oldB.Objects), withoutSchemaHashes(newB.Objects))
+	changes, summary = Diff(withoutSchemaHashes(oldB.Objects), withoutSchemaHashes(newB.Objects))
 	return changes, summary, false
 }
 

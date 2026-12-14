@@ -95,7 +95,7 @@ func (s *Server) checkPrerequisites(ctx context.Context, _ *mcp.CallToolRequest,
 		out.Findings = append(out.Findings, finding{severity, check, fmt.Sprintf(format, args...)})
 	}
 	for _, side := range []struct {
-		cs  *pgdb.CompareSide
+		cs  *pgdb.Side
 		out *sideOut
 		tag string
 	}{{ss.source, &out.Source, "source"}, {ss.target, &out.Target, "target"}} {
@@ -373,7 +373,7 @@ func (s *Server) compareSequences(ctx context.Context, _ *mcp.CallToolRequest, i
 		last     *int64
 		err      error
 	}
-	read := func(cs *pgdb.CompareSide, tag string) (map[[2]string]state, []pgdb.Candidate, error) {
+	read := func(cs *pgdb.Side, tag string) (map[[2]string]state, []pgdb.Candidate, error) {
 		ok, err := cs.HasSequenceChecksums(ctx)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", tag, err)

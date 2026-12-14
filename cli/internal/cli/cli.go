@@ -427,7 +427,7 @@ func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			oldB.Database, curB.Database)
 	}
 
-	changes, summary, comparable := baseline.CompareBaselines(oldB, curB)
+	changes, summary, comparable := baseline.DiffBaselines(oldB, curB)
 	if !comparable {
 		warnSchemaHashVersion(stderr, "pg_integrity_checksums update --yes")
 	}
@@ -581,7 +581,7 @@ func runDiff(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: baseline hashes differ: %q and %q\n", oldB.Hash, newB.Hash)
 		return 3
 	}
-	changes, summary, comparable := baseline.CompareBaselines(oldB, newB)
+	changes, summary, comparable := baseline.DiffBaselines(oldB, newB)
 	if !comparable {
 		warnSchemaHashVersion(stderr, "re-capturing the older baseline")
 	}
@@ -842,7 +842,7 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	// The baseline is about to be replaced by one with current schema
 	// hashes, so a version difference needs no warning here.
-	changes, summary, _ := baseline.CompareBaselines(oldB, newB)
+	changes, summary, _ := baseline.DiffBaselines(oldB, newB)
 	if format == "json" {
 		if err := writeDiffJSON(out, oldB, newB, changes, summary, *showOK); err != nil {
 			return commandError(stderr, err)

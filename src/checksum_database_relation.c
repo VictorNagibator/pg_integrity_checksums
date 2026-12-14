@@ -41,8 +41,8 @@
  * compute_database_item - compute the checksum of one relation
  *
  * Sets *skip when the relation has no usable checksum (for example an
- * invalid index, an unsupported relation kind, or a TOAST relation in logical
- * mode).
+ * invalid index, an unsupported relation kind, a TOAST relation in logical
+ * mode, or an unlogged sequence on a standby).
  */
 static void
 compute_database_item(Oid relid, char relkind, bool physical, ChecksumAlgo algo,
@@ -51,7 +51,20 @@ compute_database_item(Oid relid, char relkind, bool physical, ChecksumAlgo algo,
     *rel_checksum = 0;
     *skip = false;
 
-    if (relkind == RELKIND_INDEX)
+    if (relkind == RELKIND_SEQUENCE)
+    {
+        bool        is_null = false;
+        uint64      value;
+
+        /* Only logical scans enumerate sequences. */
+        Assert(!physical);
+        value = pg_sequence_logical_checksum_calc(relid, algo, &is_null);
+        if (is_null)
+            *skip = true;
+        else
+            *rel_checksum = value;
+    }
+    else if (relkind == RELKIND_INDEX)
     {
         bool        is_null = false;
         uint64      value;

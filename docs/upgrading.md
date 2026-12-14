@@ -62,6 +62,17 @@ These notes cover what to check when upgrading.
   as `0xFFFFFFFFFFFFFFFF`: `pg_cell_checksum(..., 'fnv64')` returns
   `\xffffffffffffffff` for a NULL cell, and 64-bit logical checksums of
   anything that contains a NULL change.  Re-capture CLI v2 baselines.
+- **Sequences in database checksums, opt-in.**  `pg_database_logical_checksum`
+  (both overloads) and `pg_database_logical_checksums` take
+  `include_sequences` (default `false`).  Values do not change unless you pass
+  it.
+- **The update re-creates these functions.**  An argument cannot be added in
+  place, so `ALTER EXTENSION pg_integrity_checksums UPDATE` drops and creates
+  them again.  `EXECUTE` granted on them is lost: grant it again, now with the
+  new signatures (for example
+  `pg_database_logical_checksum(boolean, boolean, boolean)`).  A view or
+  function that depends on them makes the update fail; drop it first and
+  re-create it afterwards.
 
 ### 2.9.2
 

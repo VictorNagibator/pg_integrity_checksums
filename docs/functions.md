@@ -324,10 +324,12 @@ ORDER BY 1;
   not enough).  Returns NULL for an unlogged sequence on a standby, which has
   no state to read.  Fails for a relation that is not a sequence.
 
-Sequences are not part of `pg_database_logical_checksum` or
-`pg_database_logical_checksums`; including them would change existing
-database checksum values.  The [CLI](cli.md) captures them as objects of
-their own.
+`pg_database_logical_checksum` and `pg_database_logical_checksums` include
+sequences only with `include_sequences => true` (since 2.10).  They are left
+out by default because a physical standby or a logical replica does not have
+its primary's sequence state, so including them would make database checksums
+of a primary and its replicas differ.  The [CLI](cli.md) captures sequences
+as objects of their own.
 
 ### Database Level Functions (Superuser Only)
 
@@ -378,14 +380,20 @@ aborted.  Run with `pg_integrity_checksums.workers = 0` (the default) to get the
 skip-with-warning behavior on PostgreSQL 12-16.  Serial scans and parallel
 scans on PostgreSQL 17+ isolate errors as described above.
 
-**`pg_database_logical_checksum(include_system boolean, include_indexes boolean) -> bigint`**
+**`pg_database_logical_checksum(include_system boolean, include_indexes boolean, include_sequences boolean) -> bigint`**
 
 Aggregates canonical logical checksums for the database.  Tables without a
 primary key are included.  TOAST relations are skipped: their content is
 covered when the parent table detoasts the values.  `include_indexes`
 (default true) controls whether logical index checksums are included; because
 they are derived from table data, they do not change when dead index entries
-are vacuumed.
+are vacuumed.  `include_sequences` (default false, since 2.10) adds the
+[logical checksum of every sequence](#sequence-level-functions-logical-only):
+use it to check a dump, a migration or a copy, not a replica, whose sequence
+state differs from its primary's.  Unlogged sequences are left out on a
+standby, which has no state for them.  The generic overload takes it as its
+fourth argument: `pg_database_logical_checksum(boolean, boolean, text,
+include_sequences boolean)`.
 
 Each relation's checksum is combined with its qualified name
 (`schema.relname`) before it is aggregated, so moving rows from one table to
@@ -402,9 +410,12 @@ SELECT pg_database_logical_checksum(false, true);
 
 -- Tables only
 SELECT pg_database_logical_checksum(false, false);
+
+-- Tables, indexes and sequences, after a dump and restore
+SELECT pg_database_logical_checksum(include_sequences => true);
 ```
 
-**`pg_database_logical_checksums(include_system, include_indexes, relations, algorithm)`**
+**`pg_database_logical_checksums(include_system, include_indexes, relations, algorithm, include_sequences)`**
 **`pg_database_physical_checksums(include_system, include_toast, relations, algorithm)`**
 
 Set-returning variants (since 2.8) that return the checksum of every relation
@@ -418,6 +429,7 @@ optional:
 | `include_indexes` / `include_toast` | `true` / `false` | As in `pg_database_logical_checksum` / `pg_database_physical_checksum` |
 | `relations regclass[]` | `NULL` (all) | Only return these relations.  Listed relations that the scan would not include (a catalog without `include_system`, a view, a temporary table) return no row; `NULL` elements are ignored |
 | `algorithm text` | `'fnv32'` | `fnv32`, `fnv64`, `crc32c` or `xxh3` |
+| `include_sequences` | `false` | Logical only (since 2.10): also return sequences, as in `pg_database_logical_checksum` |
 
 Each row has these columns:
 
@@ -425,7 +437,7 @@ Each row has these columns:
 |---|---|---|
 | `relid` | `regclass` | The relation |
 | `schema_name`, `rel_name` | `name` | Its qualified name, as of the scan snapshot |
-| `relkind` | `"char"` | `r` table, `m` materialized view, `i` index, `t` TOAST table |
+| `relkind` | `"char"` | `r` table, `m` materialized view, `i` index, `t` TOAST table, `S` sequence |
 | `checksum` | `bytea` | The relation's checksum; `NULL` unless `status` is `ok` |
 | `status` | `text` | `ok`, `skipped` (no checksum in this mode, for example an invalid index) or `error` |
 | `reason` | `text` | Why the relation was skipped or failed; `NULL` for `ok` |

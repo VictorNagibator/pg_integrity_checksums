@@ -244,7 +244,7 @@ $$;
 RESET ROLE;
 -- The database functions are superuser-only even when EXECUTE is granted.
 GRANT EXECUTE ON FUNCTION pg_database_physical_checksum(boolean, boolean) TO checksum_test_role;
-GRANT EXECUTE ON FUNCTION pg_database_logical_checksum(boolean, boolean) TO checksum_test_role;
+GRANT EXECUTE ON FUNCTION pg_database_logical_checksum(boolean, boolean, boolean) TO checksum_test_role;
 SET ROLE checksum_test_role;
 DO $$
 DECLARE

@@ -85,6 +85,50 @@ CREATE SEQUENCE seq_c;
 SELECT pg_sequence_logical_checksum('seq_temp') = pg_sequence_logical_checksum('seq_c')
        AS temp_matches_fresh;
 
+-- Database checksums include sequences with include_sequences => true
+-- (2.10.0); by default they leave them out.
+CREATE SEQUENCE seq_db;
+CREATE TEMP TABLE seq_db_sums AS
+SELECT pg_database_logical_checksum(include_sequences => true) AS with_seq,
+       pg_database_logical_checksum() AS without_seq,
+       pg_database_logical_checksum(false, true, 'fnv64', true) AS with_seq64,
+       pg_database_logical_checksum(false, true, 'fnv64') AS without_seq64;
+SELECT nextval('seq_db');
+SELECT pg_database_logical_checksum(include_sequences => true) <> with_seq
+           AS changes_with_nextval,
+       pg_database_logical_checksum() = without_seq AS unchanged_by_default,
+       pg_database_logical_checksum(false, true, 'fnv64', true) <> with_seq64
+           AS changes_with_nextval64,
+       pg_database_logical_checksum(false, true, 'fnv64') = without_seq64
+           AS unchanged_by_default64
+FROM seq_db_sums;
+-- Parallel workers give the same value.
+SET pg_integrity_checksums.workers = 2;
+CREATE TEMP TABLE seq_db_parallel AS
+SELECT pg_database_logical_checksum(include_sequences => true) AS v;
+RESET pg_integrity_checksums.workers;
+SELECT v = pg_database_logical_checksum(include_sequences => true)
+       AS parallel_matches_serial
+FROM seq_db_parallel;
+-- One row per sequence, with the value of pg_sequence_logical_checksum.
+SELECT rel_name, relkind, status,
+       checksum = pg_sequence_logical_checksum('seq_db', 'fnv64') AS matches
+FROM pg_database_logical_checksums(relations => ARRAY['seq_db'::regclass],
+                                   algorithm => 'fnv64',
+                                   include_sequences => true);
+SELECT count(*) AS by_default
+FROM pg_database_logical_checksums(relations => ARRAY['seq_db'::regclass]);
+-- Temporary sequences are left out, like temporary tables.
+SELECT count(*) AS temp_sequence_rows
+FROM pg_database_logical_checksums(relations => ARRAY['seq_temp'::regclass],
+                                   include_sequences => true);
+-- Physical database checksums do not include sequences.
+SELECT count(*) AS physical_sequence_rows
+FROM pg_database_physical_checksums(relations => ARRAY['seq_db'::regclass]);
+SELECT pg_database_logical_checksums(include_sequences => NULL);
+DROP TABLE seq_db_sums, seq_db_parallel;
+DROP SEQUENCE seq_db;
+
 -- Errors.
 SELECT pg_sequence_logical_checksum('seq_owner');
 SELECT pg_sequence_logical_checksum('seq_a', 'md5');

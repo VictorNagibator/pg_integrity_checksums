@@ -44,8 +44,9 @@ These limitations are documented rather than silently ignored.
 * **Coverage gaps.** The database physical checksum does not include TOAST
   content by default, and never includes sequences, large objects (unless
   `include_system = true`), FSM/VM forks or relation free space.  The
-  database logical checksum does not include sequences either; check them
-  with `pg_sequence_logical_checksum` or the CLI, which captures them.  Foreign
+  database logical checksum includes sequences only with
+  `include_sequences => true`, because replicas do not share their primary's
+  sequence state; `pg_sequence_logical_checksum` and the CLI check them too.  Foreign
   table partitions are skipped by partitioned table checksums because they
   have no local storage in this database.
 * **Non-cryptographic hashes.** The default SQL API uses 32-bit FNV-1a;

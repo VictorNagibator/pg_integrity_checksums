@@ -72,6 +72,8 @@ static int64 database_total = 0;
 static int64 database_finished = 0;
 static int64 database_claimed = 0;
 
+#if PG_VERSION_NUM >= 140000
+
 static bool
 own_command_active(void)
 {
@@ -86,6 +88,77 @@ can_start_command(void)
         pgstat_track_activities &&
         MyBEEntry->st_progress_command == PROGRESS_COMMAND_INVALID;
 }
+
+static void
+start_command(Oid relid)
+{
+    pgstat_progress_start_command(CHECKSUM_PROGRESS_COMMAND, relid);
+}
+
+static void
+end_command(void)
+{
+    pgstat_progress_end_command();
+}
+
+#else
+
+/*
+ * Before PostgreSQL 14 MyBEEntry is private to pgstat.c, so the command is
+ * tracked here.  A transaction or subtransaction abort ends any progress
+ * command, so the callbacks forget it then.  No other progress command can
+ * run a SQL function on these versions (COPY progress came in 14).
+ */
+static bool command_running = false;
+static bool callbacks_registered = false;
+
+static void
+progress_xact_callback(XactEvent event, void *arg)
+{
+    command_running = false;
+}
+
+static void
+progress_subxact_callback(SubXactEvent event, SubTransactionId mySubid,
+                          SubTransactionId parentSubid, void *arg)
+{
+    if (event == SUBXACT_EVENT_ABORT_SUB)
+        command_running = false;
+}
+
+static bool
+own_command_active(void)
+{
+    return command_running;
+}
+
+static bool
+can_start_command(void)
+{
+    return !IsParallelWorker() && pgstat_track_activities && !command_running;
+}
+
+static void
+start_command(Oid relid)
+{
+    if (!callbacks_registered)
+    {
+        RegisterXactCallback(progress_xact_callback, NULL);
+        RegisterSubXactCallback(progress_subxact_callback, NULL);
+        callbacks_registered = true;
+    }
+    pgstat_progress_start_command(CHECKSUM_PROGRESS_COMMAND, relid);
+    command_running = true;
+}
+
+static void
+end_command(void)
+{
+    pgstat_progress_end_command();
+    command_running = false;
+}
+
+#endif
 
 static void
 report_relations_done(void)
@@ -109,7 +182,7 @@ start_database_command(void)
     if (!can_start_command())
         return false;
 
-    pgstat_progress_start_command(CHECKSUM_PROGRESS_COMMAND, InvalidOid);
+    start_command(InvalidOid);
     pgstat_progress_update_param(PROG_PHASE, PHASE_DATABASE);
     pgstat_progress_update_param(PROG_RELATIONS_TOTAL, database_total);
     report_relations_done();
@@ -148,8 +221,7 @@ checksum_progress_begin_relation(Relation rel, BlockNumber nblocks)
     {
         if (!can_start_command())
             return false;
-        pgstat_progress_start_command(CHECKSUM_PROGRESS_COMMAND,
-                                      RelationGetRelid(rel));
+        start_command(RelationGetRelid(rel));
         pgstat_progress_update_param(PROG_PHASE, PHASE_RELATION);
         started = true;
     }
@@ -171,7 +243,7 @@ void
 checksum_progress_end_relation(bool started)
 {
     if (started && own_command_active())
-        pgstat_progress_end_command();
+        end_command();
 }
 
 /*
@@ -215,7 +287,7 @@ checksum_progress_end_database(bool started)
 {
     database_active = false;
     if (started && own_command_active())
-        pgstat_progress_end_command();
+        end_command();
 }
 
 /*

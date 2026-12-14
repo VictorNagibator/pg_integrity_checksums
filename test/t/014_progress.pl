@@ -19,7 +19,8 @@ plan skip_all => 'needs PostgreSQL 16 or later for BackgroundPsql'
   if !defined($pg_major) || $pg_major < 16;
 
 my $node = PostgreSQL::Test::Cluster->new('progress');
-$node->init;
+# auth_extra lets the extra role log in where the default is SSPI (Windows).
+$node->init(auth_extra => ['--create-role', 'progress_other']);
 $node->start;
 $node->safe_psql('postgres', q{
     CREATE EXTENSION pg_integrity_checksums;

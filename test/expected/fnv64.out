@@ -277,6 +277,23 @@ SELECT pg_cell_checksum('fnv64_nulls'::regclass, '(0,1)', 9, 'fnv64') IS NULL AS
  t
 (1 row)
 
+-- A NULL has the 64-bit marker in 64-bit logical hashes, at the top level
+-- and nested (before 2.10.0 the top level used the 32-bit one).
+INSERT INTO fnv64_nulls VALUES (NULL, 2);
+CREATE TABLE fnv64_nested_nulls (a integer[]);
+INSERT INTO fnv64_nested_nulls VALUES (ARRAY[1, NULL]), (NULL);
+SELECT a AS algo,
+       encode(pg_table_logical_checksum('fnv64_nulls'::regclass, a), 'hex') AS table_with_nulls,
+       encode(pg_cell_checksum('fnv64_nulls'::regclass, '(0,1)', 2, a), 'hex') AS cell_null,
+       encode(pg_table_logical_checksum('fnv64_nested_nulls'::regclass, a), 'hex') AS nested_nulls
+FROM unnest(ARRAY['fnv64', 'xxh3']) AS a;
+ algo  | table_with_nulls |    cell_null     |   nested_nulls   
+-------+------------------+------------------+------------------
+ fnv64 | 5ace1f970bacea2f | ffffffffffffffff | 4b6ba43fd382fb42
+ xxh3  | 26212539c4c500c2 | ffffffffffffffff | 1ea23435a7d952a9
+(2 rows)
+
+DROP TABLE fnv64_nested_nulls;
 SELECT pg_tuple_logical_checksum('fnv64_nulls'::regclass, '(1000000,1)', 'fnv64') IS NULL AS tuple_bad_tid;
  tuple_bad_tid 
 ---------------

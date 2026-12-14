@@ -697,14 +697,16 @@ FNV_PRIME_32 = 16777619U
 FNV_BASIS_64 = 14695981039346656037
 FNV_PRIME_64 = 1099511628211
 CHECKSUM_NULL = 0xFFFFFFFF (signed -1, 32-bit path)
+CHECKSUM_NULL_64 = 0xFFFFFFFFFFFFFFFF (64-bit path)
 ```
 
-The 64-bit path uses a 64-bit final mix.  Its NULL sentinel is the 32-bit
-sentinel zero-extended, `0x00000000FFFFFFFF`: `pg_cell_checksum(..., 'fnv64')`
-returns `\x00000000ffffffff` for a NULL cell.  (Earlier documentation said
-`UINT64_MAX`; the value has always been `0x00000000FFFFFFFF`, and it is kept so
-existing v2 baselines stay valid.)  Non-NULL values that hash to zero or to
-`UINT64_MAX` are remapped by the final mix.
+The 64-bit path uses a 64-bit final mix.  Its NULL sentinel is
+`CHECKSUM_NULL_64 = 0xFFFFFFFFFFFFFFFF` (`UINT64_MAX`):
+`pg_cell_checksum(..., 'fnv64')` returns `\xffffffffffffffff` for a NULL cell.
+Non-NULL values that hash to zero or to `UINT64_MAX` are remapped by the final
+mix, so no value hashes like a NULL.  (Before 2.10 a NULL hashed as the 32-bit
+sentinel zero-extended, `0x00000000FFFFFFFF`; see
+[Upgrading](upgrading.md#which-upgrades-change-checksum-values).)
 All canonical value handling (types, arrays, ranges, numerics, endianness)
 is shared between the 32-bit and 64-bit paths.
 

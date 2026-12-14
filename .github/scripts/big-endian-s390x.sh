@@ -92,10 +92,10 @@ BEGIN
        OR encode(pg_table_logical_checksum('endian_mr'::regclass, 'crc32c'), 'hex') <> '14dc2aad' THEN
         RAISE EXCEPTION 'crc32c logical checksums changed';
     END IF;
-    IF encode(pg_table_logical_checksum('endian_t'::regclass, 'xxh3'), 'hex') <> '3a259bafbec01404'
+    IF encode(pg_table_logical_checksum('endian_t'::regclass, 'xxh3'), 'hex') <> 'd0f9f3be9433d868'
        OR encode(pg_tuple_logical_checksum('endian_t'::regclass, '(0,1)', 'xxh3'), 'hex') <> '20d952e886baadbd'
        OR encode(pg_cell_checksum('endian_t'::regclass, '(0,1)', 1, 'xxh3'), 'hex') <> 'baffec06b08758c4'
-       OR encode(pg_table_logical_checksum('endian_mr'::regclass, 'xxh3'), 'hex') <> '143c942445f46530' THEN
+       OR encode(pg_table_logical_checksum('endian_mr'::regclass, 'xxh3'), 'hex') <> '37af8bbfab515764' THEN
         RAISE EXCEPTION 'xxh3 logical checksums changed';
     END IF;
 

@@ -1130,8 +1130,12 @@ logical_hash_datum_algo(Datum value, bool isnull, Oid typid,
         check_stack_depth();
     }
 
+    /*
+     * NULL has a marker of the algorithm's width; non-NULL values never hash
+     * to it (see the end of this function).
+     */
     if (isnull)
-        return CHECKSUM_NULL;
+        return checksum_algo_is32(algo) ? CHECKSUM_NULL : CHECKSUM_NULL_64;
 
     /*
      * Every value starts with its type tag and position.  A column hint

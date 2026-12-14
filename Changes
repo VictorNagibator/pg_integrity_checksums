@@ -1,5 +1,18 @@
 Revision history for pg_integrity_checksums (formerly pg_checksums)
 
+Unreleased
+
+    - Fix (changes values): with the 64-bit algorithms (fnv64, xxh3) a NULL
+      was hashed in logical checksums as the 32-bit NULL marker zero-extended,
+      0x00000000FFFFFFFF, rather than the 64-bit marker 0xFFFFFFFFFFFFFFFF.
+      Non-NULL values are kept away from the 64-bit marker only, so a
+      non-NULL value could hash like a NULL.  A NULL now hashes as the 64-bit
+      marker, at the top level and inside arrays, composites and ranges.
+      fnv64 and xxh3 logical checksums of cells, rows, tables, indexes and
+      databases that contain a NULL change, and so do CLI v2 baselines of
+      such tables: re-capture them.  fnv32 and crc32c values and physical
+      checksums do not change.
+
 2.9.2   2026-11-24
 
     - Fix (changes values): in a database whose encoding is neither UTF8

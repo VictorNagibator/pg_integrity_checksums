@@ -134,7 +134,7 @@ files it tests change.
 | Workflow | When | What |
 |---|---|---|
 | CI | PRs, `main` | Regression and TAP tests on Linux x86_64 and arm64, macOS arm64, Windows x64 (MinGW), FreeBSD amd64 and arm64 |
-| Quality | PRs, `main` | Coverage (regression tests, uploaded to Codecov) and an ASAN/UBSAN build running every regression test except `parallel` |
+| Quality | PRs, `main` | Coverage (regression tests, uploaded to Codecov), an ASAN/UBSAN build running every regression test except `parallel`, and a PostgreSQL built with `--enable-cassert` running every regression and TAP test |
 | CodeQL | every PR and `main` push, weekly | Static analysis of the C and Go sources |
 | Big-endian | weekly, manual | Fixed logical baselines (arrays, ranges, multiranges, composites, enums, numeric, text) on s390x (QEMU, PostgreSQL 16) |
 | Release Metadata | PRs, `main` | Version in the control file, `META.json`, `Changes` and upgrade scripts agree |

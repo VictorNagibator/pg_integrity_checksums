@@ -66,15 +66,16 @@ smoke-tested with PostgreSQL 16 and 19.
 
 * PostgreSQL 12 or later (tested on 12, 13, 14, 15, 16, 17, 18, and 19)
 * C compiler and PostgreSQL development headers
-* Superuser access to install the extension and to run the database-level
-  checksum functions
+* Superuser access to install the extension, and to run the database-level
+  checksum functions or grant them to another role
 
 > **Privileges:** the table, page, cell, tuple and index checksum functions
 > read relation storage directly.  They require `SELECT` on the relation (or
 > on the base table for an index) and reject relations protected by row-level
-> security, because a direct page scan cannot apply RLS policies.  The
-> database-level functions are superuser-only; this is enforced in C, not just
-> in SQL.
+> security, because a direct page scan cannot apply RLS policies.  `EXECUTE`
+> on the database-level functions is revoked from `PUBLIC`; a superuser can
+> grant it, and the role then needs `SELECT` on every relation the scan reads
+> (see [Database Level Functions](functions.md#database-level-functions)).
 
 > **Note:** PostgreSQL 12 and 13 are past end-of-life upstream, but they are
 > still fully supported by this extension. The build deliberately fails with a

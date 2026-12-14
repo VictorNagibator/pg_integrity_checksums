@@ -855,7 +855,8 @@ prevents a corrupted database from silently replacing a known-good baseline.
 ### Permissions
 
 Capture requires the same privileges as the checksum functions: `SELECT` on
-each object and superuser for database-level checks.  RLS-protected relations
+each object, and `EXECUTE` on the database-level functions for
+database-level checks.  RLS-protected relations
 are rejected by the extension and are reported as errors unless skipped.
 
 ## Examples

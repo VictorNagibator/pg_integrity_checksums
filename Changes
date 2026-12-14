@@ -12,6 +12,14 @@ Unreleased
       databases that contain a NULL change, and so do CLI v2 baselines of
       such tables: re-capture them.  fnv32 and crc32c values and physical
       checksums do not change.
+    - Feature: the database-level functions no longer require superuser.
+      EXECUTE on them stays revoked from PUBLIC; a role that is granted it
+      needs SELECT on every relation the scan reads (on the table for an
+      index, on the owning table for a TOAST relation, on the sequence for a
+      sequence) and no row-level security, checked after the relation is
+      locked, also in parallel workers.  A relation the role cannot read
+      fails the call naming it (an error row or a warning with strict =
+      off).  pg_read_all_data (PostgreSQL 14+) covers every table.
     - Feature: pg_database_logical_checksum() and
       pg_database_logical_checksums() take include_sequences (default
       false).  With it, sequences are part of the scan: their logical

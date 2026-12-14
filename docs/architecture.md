@@ -190,8 +190,10 @@ Long repeatable-read transactions hold an `xmin` horizon and can delay
 
 Scans take `AccessShareLock` on relations.  Table, page, cell, tuple and index
 functions require `SELECT` and reject row-level-security relations because a
-direct heap scan cannot apply RLS policies.  Database-level functions require
-superuser.
+direct heap scan cannot apply RLS policies.  Database-level functions are not
+executable by `PUBLIC`; a role granted `EXECUTE` is checked for `SELECT` (and
+RLS) on each relation as the scan reaches it, after locking it.  Superusers
+skip the check.
 
 Pages are validated and tuple visibility is checked under a buffer share
 lock.  Logical checksums then hash the visible tuples with the buffer only

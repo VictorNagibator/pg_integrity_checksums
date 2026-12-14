@@ -31,11 +31,100 @@
 #include "checksum_hash.h"
 #include "checksum_relation.h"
 #include "checksum_database.h"
+#include "checksum_validation.h"
 
 /*-------------------------------------------------------------------------
  * Database enumeration and aggregation
  *-------------------------------------------------------------------------
  */
+
+/*
+ * toast_parent_relid - the table that owns a TOAST relation
+ *
+ * A TOAST relation is named pg_toast_<OID of its table>, and keeps that name
+ * when the table is rewritten (VACUUM FULL, CLUSTER).  The name is only a
+ * hint: the table must point back to the TOAST relation, otherwise pg_class
+ * is searched.  Returns InvalidOid if no table owns it.
+ */
+static Oid
+toast_parent_relid(Oid toastoid)
+{
+    char       *relname = get_rel_name(toastoid);
+    Oid         parent = InvalidOid;
+    unsigned long hint;
+    char        extra;
+    Relation    pg_class_rel;
+    SysScanDesc scan;
+    HeapTuple   tuple;
+
+    if (relname != NULL &&
+        sscanf(relname, "pg_toast_%lu%c", &hint, &extra) == 1 &&
+        hint <= PG_UINT32_MAX)
+    {
+        HeapTuple   parent_tuple = SearchSysCache1(RELOID,
+                                                   ObjectIdGetDatum((Oid) hint));
+
+        if (HeapTupleIsValid(parent_tuple))
+        {
+            if (((Form_pg_class) GETSTRUCT(parent_tuple))->reltoastrelid == toastoid)
+                parent = (Oid) hint;
+            ReleaseSysCache(parent_tuple);
+        }
+    }
+    if (relname != NULL)
+        pfree(relname);
+    if (OidIsValid(parent))
+        return parent;
+
+    /* No usable name: there is no index on reltoastrelid, scan pg_class. */
+    pg_class_rel = table_open(RelationRelationId, AccessShareLock);
+    scan = systable_beginscan(pg_class_rel, InvalidOid, false, NULL, 0, NULL);
+    while ((tuple = systable_getnext(scan)) != NULL)
+    {
+        Form_pg_class form = (Form_pg_class) GETSTRUCT(tuple);
+
+        if (form->reltoastrelid == toastoid)
+        {
+            parent = form->oid;
+            break;
+        }
+    }
+    systable_endscan(scan);
+    table_close(pg_class_rel, AccessShareLock);
+
+    return parent;
+}
+
+/*
+ * require_database_select - privilege check of one relation of the scan
+ *
+ * Superusers read everything.  Any other role that was granted EXECUTE on a
+ * database function needs what the relation-level functions need: SELECT
+ * on the table (for an index, on its table; for a TOAST relation, on the
+ * table that owns it), and no row-level security in its way.  A checksum of a
+ * relation the role cannot read would tell something about its content.
+ */
+static void
+require_database_select(Oid relid, char relkind)
+{
+    if (superuser())
+        return;
+
+    if (relkind == RELKIND_TOASTVALUE)
+    {
+        Oid         parent = toast_parent_relid(relid);
+
+        /* An orphaned TOAST relation: only a superuser may read it. */
+        if (!OidIsValid(parent))
+            ereport(ERROR,
+                    (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                     errmsg("permission denied for TOAST relation with OID %u",
+                            relid)));
+        relid = parent;
+    }
+
+    pg_integrity_checksums_require_select(relid);
+}
 
 /*
  * compute_database_item - compute the checksum of one relation
@@ -50,6 +139,13 @@ compute_database_item(Oid relid, char relkind, bool physical, ChecksumAlgo algo,
 {
     *rel_checksum = 0;
     *skip = false;
+
+    /*
+     * The caller holds a lock on the relation, so it exists.  The table and
+     * index functions below are called without their own check, which would
+     * require SELECT on a TOAST relation itself, and that has no grants.
+     */
+    require_database_select(relid, relkind);
 
     if (relkind == RELKIND_SEQUENCE)
     {

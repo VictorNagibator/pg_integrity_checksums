@@ -242,7 +242,8 @@ BEGIN
 END;
 $$;
 RESET ROLE;
--- The database functions are superuser-only even when EXECUTE is granted.
+-- EXECUTE on the database functions is not enough to read relations the
+-- role has no SELECT on (test_safety_secret); see also the grant test.
 GRANT EXECUTE ON FUNCTION pg_database_physical_checksum(boolean, boolean) TO checksum_test_role;
 GRANT EXECUTE ON FUNCTION pg_database_logical_checksum(boolean, boolean, boolean) TO checksum_test_role;
 SET ROLE checksum_test_role;
@@ -257,7 +258,7 @@ BEGIN
         denied := true;
     END;
     IF NOT denied THEN
-        RAISE EXCEPTION 'database physical checksum did not require superuser';
+        RAISE EXCEPTION 'database physical checksum did not require SELECT';
     END IF;
 
     denied := false;
@@ -267,7 +268,7 @@ BEGIN
         denied := true;
     END;
     IF NOT denied THEN
-        RAISE EXCEPTION 'database logical checksum did not require superuser';
+        RAISE EXCEPTION 'database logical checksum did not require SELECT';
     END IF;
 END;
 $$;

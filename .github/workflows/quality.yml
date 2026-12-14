@@ -80,7 +80,7 @@ jobs:
           PG_CONFIG="$PWD/pgcov/bin/pg_config"
           make clean
           make PG_CONFIG="$PG_CONFIG" with_llvm=no \
-            CFLAGS="--coverage -O0 -g -fPIC" \
+            CFLAGS="$(bash .github/scripts/pg-cflags.sh "${{ matrix.pg }}") --coverage -O0 -g -fPIC" \
             LDFLAGS="--coverage" \
             -j"$(nproc)"
           make PG_CONFIG="$PG_CONFIG" install with_llvm=no
@@ -204,7 +204,7 @@ jobs:
         run: |
           make clean
           make PG_CONFIG="$PWD/pgsan/bin/pg_config" with_llvm=no \
-            CFLAGS="-O1 -g -fPIC -fsanitize=address,undefined -fno-omit-frame-pointer" \
+            CFLAGS="$(bash .github/scripts/pg-cflags.sh "${{ matrix.pg }}") -O1 -g -fPIC -fsanitize=address,undefined -fno-omit-frame-pointer" \
             LDFLAGS="-fsanitize=address,undefined" \
             -j"$(nproc)"
           make PG_CONFIG="$PWD/pgsan/bin/pg_config" install with_llvm=no

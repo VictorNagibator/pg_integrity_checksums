@@ -20,7 +20,9 @@ jobs:
       actions: read
       contents: read
       security-events: write
-    runs-on: ubuntu-26.04
+    # The 26.04 image's PostgreSQL packages conflict with the PGDG ones
+    # (apt: "two conflicting assignments"); stay on 24.04 until they agree.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     steps:
@@ -30,11 +32,11 @@ jobs:
       - name: Install PostgreSQL build dependencies
         run: |
           sudo apt-get update
-          # The headers of the PostgreSQL the runner image ships (18 on
-          # ubuntu-26.04).  Do not use postgresql-server-dev-all: it is the
-          # Ubuntu metapackage, which pins postgresql-common to the Ubuntu
-          # version and conflicts with a PGDG repository on the image.
-          sudo apt-get install -y postgresql-server-dev-18 build-essential
+          # Do not use postgresql-server-dev-all here: on the GitHub runner it
+          # is the Ubuntu metapackage, which pins postgresql-common to the
+          # Ubuntu version and conflicts with the PGDG repository already
+          # configured on the image.
+          sudo apt-get install -y postgresql-server-dev-16 build-essential
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4

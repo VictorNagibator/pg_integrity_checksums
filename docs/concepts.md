@@ -280,7 +280,8 @@ Table, page, cell, tuple and index checksums read relation storage directly:
 - they require `SELECT` on the relation (or the base table for an index);
 - relations with row-level security are rejected, because a direct heap scan
   cannot apply RLS policies;
-- database-level functions require superuser.
+- database-level functions are not executable by `PUBLIC`: a superuser
+  grants `EXECUTE`, and the role then needs `SELECT` on every relation scanned.
 
 Capture and verify take one repeatable-read, read-only snapshot.  The CLI
 never modifies application data.

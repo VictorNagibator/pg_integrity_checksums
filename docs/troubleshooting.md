@@ -39,8 +39,9 @@ when reporting a bug.
 |---|---|---|
 | `permission denied for table ...` | The role has no table-level `SELECT` (column privileges are not enough) | `GRANT SELECT` on the table |
 | `cannot compute checksum of relation "..." because row-level security is enabled` | The table has RLS enabled for this role; a direct heap scan cannot apply policies | Run as a superuser, a role with `BYPASSRLS` or the table owner (unless the table has `FORCE ROW LEVEL SECURITY`), or exclude the table |
-| `permission denied for function pg_database_...` | Database-level functions are not executable by `PUBLIC` | Run them as a superuser |
-| `must be superuser to compute database checksum` | `EXECUTE` on a database function was granted to a non-superuser; the function still requires superuser | Run it as a superuser; for a non-superuser, use the table and index functions or the CLI |
+| `permission denied for function pg_database_...` | Database-level functions are not executable by `PUBLIC` | Run them as a superuser, or have a superuser `GRANT EXECUTE` on them (see [Database Level Functions](functions.md#database-level-functions)) |
+| `permission denied for table ...` with `while computing the database checksum of relation ...` | The role may run the database function but cannot read this relation | `GRANT SELECT` on it (or `pg_read_all_data` on PostgreSQL 14+), or leave it out with `relations` |
+| `must be superuser to compute database checksum` | Extension 2.9 or older: database functions were superuser-only | Run it as a superuser, or update to 2.10 |
 
 ### Database checksums
 

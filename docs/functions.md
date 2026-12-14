@@ -331,13 +331,36 @@ its primary's sequence state, so including them would make database checksums
 of a primary and its replicas differ.  The [CLI](cli.md) captures sequences
 as objects of their own.
 
-### Database Level Functions (Superuser Only)
+### Database Level Functions
+
+**Privileges.**  `EXECUTE` on every database-level function is revoked from
+`PUBLIC`.  A superuser can run them, or grant them to a monitoring role
+(before 2.10 they were superuser-only):
+
+```sql
+GRANT EXECUTE ON FUNCTION
+    pg_database_logical_checksum(boolean, boolean, boolean),
+    pg_database_logical_checksums(boolean, boolean, regclass[], text, boolean)
+    TO monitoring;
+GRANT pg_read_all_data TO monitoring;   -- PostgreSQL 14+; or GRANT SELECT ...
+```
+
+Such a role needs what the relation-level functions need, for every relation
+the scan reads: `SELECT` on the table (for an index, on its table; for a TOAST
+relation, on the table that owns it; for a sequence, on the sequence), and no
+row-level security in its way (`BYPASSRLS` or ownership lifts it).  Leaf
+partitions are scanned as relations of their own, so `SELECT` on a
+partitioned table is not enough.  A relation the role cannot read fails the
+call, naming it; with `pg_integrity_checksums.strict = off` it is reported as
+an `error` row (or a warning for the aggregate functions) and left out.  The
+check is made when the scan reaches the relation, after locking it, and
+parallel workers make it as the calling role.  A checksum of a relation the
+role cannot read would tell something about its content, which is why
+`EXECUTE` alone is not enough.
 
 **`pg_database_physical_checksum(boolean, boolean) -> bigint`**
 
-Aggregates physical relation checksums for entire database.  Superuser-only;
-the check is enforced in C (the SQL functions are security invoker, so
-`superuser()` sees the calling session user).
+Aggregates physical relation checksums for entire database.
 
 ```sql
 -- Database physical checksum (excluding system tables)
@@ -402,7 +425,7 @@ OID, is used so that the value survives a dump and restore; renaming a
 relation or moving it to another schema therefore changes the database
 checksum, although the relation's own logical checksum does not change.
 
-Superuser-only (enforced in C).
+See [Privileges](#database-level-functions) above.
 
 ```sql
 -- Database logical checksum, including indexes
@@ -458,7 +481,7 @@ indexes.  Strict mode applies: with `strict = on` a relation without a usable
 checksum fails the call; with `strict = off` it is returned with status
 `skipped` or `error` (the per-relation warning carries the error message).
 A relation dropped while the scan runs is left out.  Rows are ordered by
-schema and relation name.  Superuser-only (enforced in C).
+schema and relation name.  See [Privileges](#database-level-functions) above.
 
 ```sql
 -- Every relation of the database

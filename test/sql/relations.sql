@@ -232,7 +232,9 @@ CREATE ROLE regress_dbrel_user;
 GRANT EXECUTE ON FUNCTION pg_database_logical_checksums(boolean, boolean, regclass[], text, boolean)
     TO regress_dbrel_user;
 SET ROLE regress_dbrel_user;
-SELECT * FROM pg_database_logical_checksums();
+-- With EXECUTE the role may call it (an empty list reads nothing; the grant
+-- test covers SELECT on the relations); without EXECUTE it is refused.
+SELECT count(*) FROM pg_database_logical_checksums(relations => ARRAY[]::regclass[]);
 SELECT * FROM pg_database_physical_checksums();
 RESET ROLE;
 REVOKE EXECUTE ON FUNCTION pg_database_logical_checksums(boolean, boolean, regclass[], text, boolean)

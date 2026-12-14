@@ -105,7 +105,7 @@ FROM (VALUES ('crc32c'), ('xxh3')) AS a(algo);
   algo  |  table_logical   |  index_logical   |  tuple_logical   |   cell_timetz    
 --------+------------------+------------------+------------------+------------------
  crc32c | 042c043d         | 6a192781         | f14e2638         | 689a32c7
- xxh3   | 9e1a26596dc28adf | d17ca50abebdd173 | 86bc8198fd87d82f | 20b65ce62efbec94
+ xxh3   | bf5ed1331c311e81 | c2d8394a95e5ea48 | 86bc8198fd87d82f | 20b65ce62efbec94
 (2 rows)
 
 -- Sequences: definition and state, hashed as one canonical buffer.

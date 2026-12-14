@@ -85,6 +85,17 @@ INSERT INTO fnv64_nulls VALUES (1, NULL);
 SELECT length(pg_cell_checksum('fnv64_nulls'::regclass, '(0,1)', 2, 'fnv64')) = 8 AS cell_null_digest;
 SELECT length(pg_tuple_logical_checksum('fnv64_nulls'::regclass, '(0,1)', 'fnv64')) = 8 AS tuple_with_null64;
 SELECT pg_cell_checksum('fnv64_nulls'::regclass, '(0,1)', 9, 'fnv64') IS NULL AS cell_bad_attnum;
+-- A NULL has the 64-bit marker in 64-bit logical hashes, at the top level
+-- and nested (before 2.10.0 the top level used the 32-bit one).
+INSERT INTO fnv64_nulls VALUES (NULL, 2);
+CREATE TABLE fnv64_nested_nulls (a integer[]);
+INSERT INTO fnv64_nested_nulls VALUES (ARRAY[1, NULL]), (NULL);
+SELECT a AS algo,
+       encode(pg_table_logical_checksum('fnv64_nulls'::regclass, a), 'hex') AS table_with_nulls,
+       encode(pg_cell_checksum('fnv64_nulls'::regclass, '(0,1)', 2, a), 'hex') AS cell_null,
+       encode(pg_table_logical_checksum('fnv64_nested_nulls'::regclass, a), 'hex') AS nested_nulls
+FROM unnest(ARRAY['fnv64', 'xxh3']) AS a;
+DROP TABLE fnv64_nested_nulls;
 SELECT pg_tuple_logical_checksum('fnv64_nulls'::regclass, '(1000000,1)', 'fnv64') IS NULL AS tuple_bad_tid;
 
 -- Empty tables still have a defined 64-bit digest.

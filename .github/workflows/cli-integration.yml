@@ -31,7 +31,7 @@ concurrency:
 jobs:
   integration:
     name: PostgreSQL ${{ matrix.pg }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -62,7 +62,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: pg${{ matrix.pg }}
-          key: cli-pg-${{ matrix.pg }}-${{ steps.pgref.outputs.ref }}-v1
+          key: cli-pg-${{ matrix.pg }}-${{ steps.pgref.outputs.ref }}-u2604-v1
 
       - name: Fetch pinned PostgreSQL source
         run: |
@@ -77,6 +77,8 @@ jobs:
         run: |
           PG_SRC="$PWD/postgres-REL_$PG"_STABLE
           PREFIX="$PWD/pg$PG"
+          CFLAGS="$(bash .github/scripts/pg-cflags.sh "$PG") -O2"
+          export CFLAGS
           cd "$PG_SRC"
           ./configure \
             --prefix="$PREFIX" \

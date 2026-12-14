@@ -39,7 +39,7 @@ concurrency:
 jobs:
   coverage:
     name: Coverage (PostgreSQL ${{ matrix.pg }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -62,6 +62,8 @@ jobs:
             "https://github.com/postgres/postgres/archive/${PG_REF}.tar.gz"
           tar -xzf pg.tar.gz
           mv "postgres-${PG_REF}" "postgres-REL_${{ matrix.pg }}_STABLE"
+          CFLAGS="$(bash .github/scripts/pg-cflags.sh "${{ matrix.pg }}") -O2 -g"
+          export CFLAGS
           cd postgres-REL_${{ matrix.pg }}_STABLE
           ./configure \
             --prefix="$PWD/../pgcov" \
@@ -146,7 +148,7 @@ jobs:
 
   sanitizers:
     name: ASAN + UBSAN (PostgreSQL ${{ matrix.pg }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
       ASAN_OPTIONS: "detect_leaks=0:abort_on_error=1"
@@ -173,6 +175,7 @@ jobs:
             "https://github.com/postgres/postgres/archive/${PG_REF}.tar.gz"
           tar -xzf pg.tar.gz
           mv "postgres-${PG_REF}" "postgres-REL_${{ matrix.pg }}_STABLE"
+          COMPAT_CFLAGS="$(bash .github/scripts/pg-cflags.sh "${{ matrix.pg }}")"
           cd postgres-REL_${{ matrix.pg }}_STABLE
           # ASAN's fake stack makes the stack-depth check ineffective on
           # PostgreSQL 12-17.  This is a sanitizer harness workaround, not a
@@ -192,7 +195,7 @@ jobs:
             --without-readline \
             --without-zlib \
             --without-llvm \
-            CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
+            CFLAGS="$COMPAT_CFLAGS -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
             LDFLAGS="-fsanitize=address,undefined"
           make -j"$(nproc)"
           make install
@@ -267,7 +270,7 @@ jobs:
   # cannot: standbys, restarts, concurrent sessions, on-disk corruption.
   cassert-tap:
     name: Assertions + TAP (PostgreSQL ${{ matrix.pg }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
       PG: ${{ matrix.pg }}
@@ -295,7 +298,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: pgassert
-          key: pg-cassert-${{ matrix.pg }}-${{ steps.pgref.outputs.ref }}-v1
+          key: pg-cassert-${{ matrix.pg }}-${{ steps.pgref.outputs.ref }}-u2604-v1
 
       - name: Fetch pinned PostgreSQL source
         run: |
@@ -310,6 +313,8 @@ jobs:
         if: steps.pg-cache.outputs.cache-hit != 'true'
         run: |
           PREFIX="$PWD/pgassert"
+          CFLAGS="$(bash .github/scripts/pg-cflags.sh "$PG") -O2"
+          export CFLAGS
           cd "postgres-REL_${PG}_STABLE"
           ./configure \
             --prefix="$PREFIX" \

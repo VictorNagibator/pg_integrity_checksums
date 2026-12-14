@@ -18,7 +18,7 @@ concurrency:
 jobs:
   gate:
     name: CI Gate
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Longer than the slowest job (60 minutes) plus queueing.
     timeout-minutes: 120
     permissions:

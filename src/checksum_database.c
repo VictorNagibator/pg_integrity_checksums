@@ -10,6 +10,7 @@
 #include "access/genam.h"
 #include "access/heapam.h"
 #include "access/parallel.h"
+#include "access/xlog.h"
 #include "catalog/index.h"
 #include "catalog/namespace.h"
 #include "catalog/pg_namespace.h"
@@ -97,6 +98,7 @@ relation_name_cmp(const void *a, const void *b)
 static uint64
 compute_database_checksum_internal(bool physical, bool include_system,
                                   bool include_toast, bool include_indexes,
+                                  bool include_sequences,
                                   ChecksumAlgo algo, const Oid *filter,
                                   int nfilter, DatabaseRelations *out)
 {
@@ -185,11 +187,24 @@ compute_database_checksum_internal(bool physical, bool include_system,
                   (OidIsValid(infoschema_nsp) && relnamespace == infoschema_nsp)))
             continue;
 
-        /* Skip non-table/index relations */
-        if (relkind != RELKIND_RELATION &&
-            relkind != RELKIND_INDEX &&
-            relkind != RELKIND_MATVIEW &&
-            relkind != RELKIND_TOASTVALUE)
+        /*
+         * Sequences have a logical checksum only (their definition and
+         * state).  An unlogged sequence has no state on a standby: it is
+         * left out there, like setval() cannot read it either.
+         */
+        if (relkind == RELKIND_SEQUENCE)
+        {
+            if (physical || !include_sequences)
+                continue;
+            if (classForm->relpersistence == RELPERSISTENCE_UNLOGGED &&
+                RecoveryInProgress())
+                continue;
+        }
+        /* Skip other non-table/index relations */
+        else if (relkind != RELKIND_RELATION &&
+                 relkind != RELKIND_INDEX &&
+                 relkind != RELKIND_MATVIEW &&
+                 relkind != RELKIND_TOASTVALUE)
             continue;
 
         if (!include_indexes && relkind == RELKIND_INDEX)
@@ -380,7 +395,7 @@ pg_database_physical_checksum(PG_FUNCTION_ARGS)
 
     /* Compute physical database checksum */
     db_checksum = compute_database_checksum_internal(true, include_system,
-                                                     include_toast, true,
+                                                     include_toast, true, false,
                                                      CHECKSUM_ALGO_FNV32, NULL, 0,
                                                      NULL);
 
@@ -400,13 +415,20 @@ pg_database_logical_checksum(PG_FUNCTION_ARGS)
 {
     bool        include_system = false;
     bool        include_indexes = true;
+    bool        include_sequences = false;
     uint64      db_checksum;
 
-    /* Parse optional parameters */
+    /*
+     * Parse optional parameters.  The SQL definition before 2.10.0 has no
+     * include_sequences argument: until ALTER EXTENSION UPDATE it keeps
+     * leaving sequences out, so the values it returns do not change.
+     */
     if (PG_NARGS() >= 1)
         include_system = PG_GETARG_BOOL(0);
     if (PG_NARGS() >= 2)
         include_indexes = PG_GETARG_BOOL(1);
+    if (PG_NARGS() >= 3)
+        include_sequences = PG_GETARG_BOOL(2);
 
     /* Security check: only superusers can checksum the entire database */
     if (!superuser())
@@ -417,6 +439,7 @@ pg_database_logical_checksum(PG_FUNCTION_ARGS)
     /* Compute logical database checksum */
     db_checksum = compute_database_checksum_internal(false, include_system,
                                                      false, include_indexes,
+                                                     include_sequences,
                                                      CHECKSUM_ALGO_FNV32, NULL, 0,
                                                      NULL);
 
@@ -433,6 +456,7 @@ pg_database_logical_checksum_algo(PG_FUNCTION_ARGS)
 {
     bool        include_system = false;
     bool        include_indexes = true;
+    bool        include_sequences = false;
     ChecksumAlgo         algorithm;
     uint64      db_checksum;
 
@@ -441,6 +465,9 @@ pg_database_logical_checksum_algo(PG_FUNCTION_ARGS)
     if (PG_NARGS() >= 2)
         include_indexes = PG_GETARG_BOOL(1);
     algorithm = checksum_algorithm(PG_GETARG_TEXT_PP(2));
+    /* No such argument before 2.10.0; see pg_database_logical_checksum(). */
+    if (PG_NARGS() >= 4)
+        include_sequences = PG_GETARG_BOOL(3);
 
     if (!superuser())
         ereport(ERROR,
@@ -449,6 +476,7 @@ pg_database_logical_checksum_algo(PG_FUNCTION_ARGS)
 
     db_checksum = compute_database_checksum_internal(false, include_system,
                                                      false, include_indexes,
+                                                     include_sequences,
                                                      algorithm, NULL, 0, NULL);
 
     PG_RETURN_BYTEA_P(checksum_bytea(db_checksum, checksum_algo_len(algorithm)));
@@ -479,7 +507,7 @@ pg_database_physical_checksum_algo(PG_FUNCTION_ARGS)
                  errmsg("must be superuser to compute database checksum")));
 
     db_checksum = compute_database_checksum_internal(true, include_system,
-                                                     include_toast, true,
+                                                     include_toast, true, false,
                                                      algorithm, NULL, 0, NULL);
 
     PG_RETURN_BYTEA_P(checksum_bytea(db_checksum, 8));
@@ -537,7 +565,8 @@ relation_checksum_width(char relkind, bool physical, ChecksumAlgo algo)
  * database_checksums_srf - common body of the per-relation functions
  *
  * Arguments: include_system, include_indexes (logical) or include_toast
- * (physical), relations regclass[] (NULL for every relation), algorithm.
+ * (physical), relations regclass[] (NULL for every relation), algorithm, and
+ * for logical scans include_sequences.
  * Returns one row per relation of the scan: the same relations, checksums
  * and snapshot as the aggregate database function with the same options.
  */
@@ -550,6 +579,7 @@ database_checksums_srf(FunctionCallInfo fcinfo, bool physical)
     MemoryContext oldcontext;
     bool        include_system;
     bool        include_flag;
+    bool        include_sequences = false;
     ChecksumAlgo algo;
     Oid        *filter = NULL;
     int         nfilter = 0;
@@ -567,7 +597,8 @@ database_checksums_srf(FunctionCallInfo fcinfo, bool physical)
                 (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
                  errmsg("materialize mode required, but it is not allowed in this context")));
 
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(3))
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(3) ||
+        (PG_NARGS() >= 5 && PG_ARGISNULL(4)))
         ereport(ERROR,
                 (errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED),
                  errmsg("only the relations argument can be NULL")));
@@ -575,6 +606,9 @@ database_checksums_srf(FunctionCallInfo fcinfo, bool physical)
     include_system = PG_GETARG_BOOL(0);
     include_flag = PG_GETARG_BOOL(1);
     algo = checksum_algorithm(PG_GETARG_TEXT_PP(3));
+    /* Logical only, and no such argument before 2.10.0. */
+    if (!physical && PG_NARGS() >= 5)
+        include_sequences = PG_GETARG_BOOL(4);
 
     if (!superuser())
         ereport(ERROR,
@@ -617,6 +651,7 @@ database_checksums_srf(FunctionCallInfo fcinfo, bool physical)
     (void) compute_database_checksum_internal(physical, include_system,
                                               physical ? include_flag : false,
                                               physical ? true : include_flag,
+                                              include_sequences,
                                               algo, filter, nfilter, &rels);
 
     /* Rows in name order; relations dropped during the scan are left out. */

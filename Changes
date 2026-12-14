@@ -12,6 +12,18 @@ Unreleased
       databases that contain a NULL change, and so do CLI v2 baselines of
       such tables: re-capture them.  fnv32 and crc32c values and physical
       checksums do not change.
+    - Feature: pg_database_logical_checksum() and
+      pg_database_logical_checksums() take include_sequences (default
+      false).  With it, sequences are part of the scan: their logical
+      checksums (pg_sequence_logical_checksum) are aggregated under their
+      qualified names like tables, and pg_database_logical_checksums()
+      returns them with relkind 'S'.  Unlogged sequences are left out on a
+      standby.  They stay out by default because a physical standby or a
+      logical replica does not have its primary's sequence state.  No
+      checksum value changes.  The update to 2.10.0 drops and re-creates
+      these three functions: EXECUTE granted on them is lost (grant it
+      again), and a view or function that depends on them must be dropped
+      before ALTER EXTENSION UPDATE.
 
 2.9.2   2026-11-24
 

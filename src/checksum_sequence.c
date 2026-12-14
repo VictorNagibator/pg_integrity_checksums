@@ -30,6 +30,7 @@
 #include "checksum_internal.h"
 #include "checksum_hash.h"
 #include "checksum_validation.h"
+#include "checksum_relation.h"
 
 /*
  * The special space of a sequence page holds this magic number.  It is
@@ -160,14 +161,14 @@ read_sequence_state(Relation rel, SequenceState *state)
 }
 
 /*
- * pg_sequence_logical_checksum_common - logical sequence checksum
+ * pg_sequence_logical_checksum_calc - logical sequence checksum
  *
  * Returns the checksum, or sets *is_null when the state cannot be read: an
  * unlogged sequence on a standby has no main fork to read.
  */
-static uint64
-pg_sequence_logical_checksum_common(Oid seqoid, ChecksumAlgo algo,
-                                    bool *is_null)
+uint64
+pg_sequence_logical_checksum_calc(Oid seqoid, ChecksumAlgo algo,
+                                  bool *is_null)
 {
     Relation    rel;
     HeapTuple   seqtup;
@@ -263,9 +264,9 @@ pg_sequence_logical_checksum(PG_FUNCTION_ARGS)
     bool        is_null;
     uint64      result;
 
-    result = pg_sequence_logical_checksum_common(PG_GETARG_OID(0),
-                                                 CHECKSUM_ALGO_FNV32,
-                                                 &is_null);
+    result = pg_sequence_logical_checksum_calc(PG_GETARG_OID(0),
+                                               CHECKSUM_ALGO_FNV32,
+                                               &is_null);
     if (is_null)
         PG_RETURN_NULL();
 
@@ -285,8 +286,8 @@ pg_sequence_logical_checksum_algo(PG_FUNCTION_ARGS)
     uint64      result;
 
     algorithm = checksum_algorithm(PG_GETARG_TEXT_PP(1));
-    result = pg_sequence_logical_checksum_common(PG_GETARG_OID(0), algorithm,
-                                                 &is_null);
+    result = pg_sequence_logical_checksum_calc(PG_GETARG_OID(0), algorithm,
+                                               &is_null);
     if (is_null)
         PG_RETURN_NULL();
 

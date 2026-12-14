@@ -32,6 +32,7 @@
 #include "checksum_parallel.h"
 #include "checksum_relation.h"
 #include "checksum_database.h"
+#include "checksum_progress.h"
 
 /*-------------------------------------------------------------------------
  * DATABASE LEVEL FUNCTIONS (Physical and Logical)
@@ -118,6 +119,7 @@ compute_database_checksum_internal(bool physical, bool include_system,
     int         workers;
     uint32      nserial = 0;
     Oid         infoschema_nsp;
+    bool        progress_started;
 
     /* Use a consistent snapshot */
     snapshot = pg_integrity_checksums_get_snapshot();
@@ -265,6 +267,8 @@ compute_database_checksum_internal(bool physical, bool include_system,
                   relation_name_cmp);
     }
 
+    progress_started = checksum_progress_begin_database(nitems);
+
     /* Indexes that a parallel scan must leave to the leader; see below. */
     serial_items = (ChecksumRelationItem *)
         palloc(Max(nitems, 1) * sizeof(ChecksumRelationItem));
@@ -348,6 +352,8 @@ compute_database_checksum_internal(bool physical, bool include_system,
      * The per-relation functions report every skipped relation in their
      * result, so the summary warning is only for the aggregate functions.
      */
+    checksum_progress_end_database(progress_started);
+
     if (skipped > 0 && out == NULL)
         ereport(WARNING,
                 (errmsg("database checksum skipped %u relation(s)", skipped),

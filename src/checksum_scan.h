@@ -46,6 +46,9 @@ typedef struct ChecksumBlockReader
     ChecksumBlockSource *src;
     BufferAccessStrategy bstrategy;
     struct ReadStream *stream;  /* NULL before PostgreSQL 17 */
+    uint64      nread;          /* blocks returned so far */
+    bool        progress_started;   /* this reader started the progress
+                                     * command */
 } ChecksumBlockReader;
 
 extern void checksum_block_reader_begin(ChecksumBlockReader *reader,

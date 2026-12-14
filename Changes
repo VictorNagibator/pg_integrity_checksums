@@ -2,6 +2,14 @@ Revision history for pg_integrity_checksums (formerly pg_checksums)
 
 Unreleased
 
+    - Feature: pg_integrity_checksums_progress() shows the checksum scans
+      running now, one row per backend, like the pg_stat_progress_* views:
+      the relation being read and its blocks done and total (claimed by all
+      participants of a parallel scan), and for a database scan its
+      relations done and total.  It uses the backend status fields of the
+      progress views under a command code of the extension, so it needs no
+      shared_preload_libraries; a scan run inside a command that reports
+      progress itself (COPY) does not report.
     - Fix (changes values): with the 64-bit algorithms (fnv64, xxh3) a NULL
       was hashed in logical checksums as the 32-bit NULL marker zero-extended,
       0x00000000FFFFFFFF, rather than the 64-bit marker 0xFFFFFFFFFFFFFFFF.

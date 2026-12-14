@@ -21,6 +21,7 @@
 
 #include "checksum_internal.h"
 #include "checksum_hash.h"
+#include "checksum_progress.h"
 #include "checksum_parallel.h"
 #include "checksum_scan.h"
 #include "checksum_relation.h"
@@ -372,11 +373,16 @@ pg_integrity_checksums_parallel_worker_main(dsm_segment *seg, shm_toc *toc)
                 }
 
                 while (pg_integrity_checksums_parallel_consume(state, 1, &start, &end))
+                {
+                    /* Only the leader reports; see checksum_progress.c. */
+                    checksum_progress_relations_claimed(Min(pg_atomic_read_u32(&state->next_item),
+                                                            state->nitems));
                     compute_database_items(items, start, end, physical,
                                            state->algo, &acc64,
                                            physical ? NULL : &lacc,
                                            (!physical && !checksum_algo_is32(state->algo)) ? &lacc64 : NULL,
                                            &myresult->skipped);
+                }
 
                 if (pushed)
                     PopActiveSnapshot();

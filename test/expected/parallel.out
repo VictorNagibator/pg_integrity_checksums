@@ -204,6 +204,62 @@ FULL JOIN test_parallel_buckets_par p USING (rel, algo, keys, bucket);
 
 DROP TABLE test_parallel_buckets_serial, test_parallel_buckets_par;
 DROP FUNCTION test_parallel_buckets();
+-- Test K: parallel row and block range checksums equal serial ones (2.10.0).
+-- Parallel rows come in no particular order, so compare them as sets.
+CREATE FUNCTION test_parallel_rows() RETURNS TABLE(
+    rel text, algo text, keys text, only_buckets text, bucket integer,
+    key_hash bytea, key text, row_checksum bytea, row_tid tid, row_table regclass)
+LANGUAGE sql AS $$
+    SELECT r, a, coalesce(k.k::text, 'pk'), coalesce(o.o::text, 'all'), x.*
+    FROM unnest(ARRAY['test_parallel', 'test_parallel_part']) r,
+         unnest(ARRAY['fnv32', 'xxh3']) a,
+         (VALUES (NULL::text[]), ('{data}'), ('{}')) k(k),
+         (VALUES (NULL::integer[]), ('{0,5,36}')) o(o),
+         pg_table_row_checksums(r::regclass, 37, o.o, k.k, a) x
+$$;
+CREATE FUNCTION test_parallel_blocks() RETURNS TABLE(
+    algo text, per_range integer, start_block bigint, end_block bigint,
+    row_count bigint, checksum bytea)
+LANGUAGE sql AS $$
+    SELECT a, n, x.*
+    FROM unnest(ARRAY['fnv32', 'fnv64', 'crc32c']) a,
+         unnest(ARRAY[1, 7, 64, 1000000]) n,
+         pg_table_block_checksums('test_parallel', n, a) x
+$$;
+SET pg_integrity_checksums.workers = 0;
+CREATE TEMP TABLE test_parallel_rows_serial AS SELECT * FROM test_parallel_rows();
+CREATE TEMP TABLE test_parallel_blocks_serial AS SELECT * FROM test_parallel_blocks();
+SET pg_integrity_checksums.workers = 4;
+CREATE TEMP TABLE test_parallel_rows_par AS SELECT * FROM test_parallel_rows();
+CREATE TEMP TABLE test_parallel_blocks_par AS SELECT * FROM test_parallel_blocks();
+RESET pg_integrity_checksums.workers;
+SELECT (SELECT count(*) FROM test_parallel_rows_serial) AS serial_rows,
+       (SELECT count(*) FROM test_parallel_rows_par) AS parallel_rows,
+       (SELECT count(*) FROM (SELECT * FROM test_parallel_rows_serial
+                              EXCEPT ALL
+                              SELECT * FROM test_parallel_rows_par) d) AS only_serial,
+       (SELECT count(*) FROM (SELECT * FROM test_parallel_rows_par
+                              EXCEPT ALL
+                              SELECT * FROM test_parallel_rows_serial) d) AS only_parallel;
+ serial_rows | parallel_rows | only_serial | only_parallel 
+-------------+---------------+-------------+---------------
+       64832 |         64832 |           0 |             0
+(1 row)
+
+SELECT count(*) AS range_rows,
+       count(*) FILTER (WHERE s IS DISTINCT FROM p) AS differing,
+       count(DISTINCT s.per_range) AS range_sizes
+FROM test_parallel_blocks_serial s
+FULL JOIN test_parallel_blocks_par p USING (algo, per_range, start_block);
+ range_rows | differing | range_sizes 
+------------+-----------+-------------
+        552 |         0 |           4
+(1 row)
+
+DROP TABLE test_parallel_rows_serial, test_parallel_rows_par,
+           test_parallel_blocks_serial, test_parallel_blocks_par;
+DROP FUNCTION test_parallel_rows();
+DROP FUNCTION test_parallel_blocks();
 DROP TABLE test_parallel_part;
 -- Temporary relations cannot be read by parallel workers: they are scanned
 -- serially, whatever the worker setting.

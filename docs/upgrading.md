@@ -55,6 +55,10 @@ These notes cover what to check when upgrading.
 
 ### 2.10 (unreleased)
 
+- **Parallel row and block range checksums.**  With
+  `pg_integrity_checksums.workers` above zero, `pg_table_row_checksums`
+  returns its rows in no particular order; add `ORDER BY` if you relied on
+  the physical order.
 - **Progress of long scans.**  `pg_integrity_checksums_progress()` shows the
   relation, blocks and relations of the checksum scans running now (see
   [Progress of Running Scans](functions.md#progress-of-running-scans)).

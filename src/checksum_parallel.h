@@ -48,6 +48,9 @@ typedef struct ChecksumParallelState
     /* CHECKSUM_TASK_TABLE_BUCKETS only */
     uint32      nbuckets;       /* number of key hash buckets */
     int         nkeys;          /* key columns, 0 for the whole row */
+    uint32      blocks_per_range;   /* > 0: buckets are ranges of blocks */
+    bool        rows;           /* rows of the wanted buckets, not sums */
+    bool        has_wanted;     /* rows: CHECKSUM_KEY_WANTED is present */
 } ChecksumParallelState;
 
 /* Keys for the shm_toc used by the parallel scan. */
@@ -57,6 +60,9 @@ typedef struct ChecksumParallelState
 #define CHECKSUM_KEY_ITEMS       3
 #define CHECKSUM_KEY_KEYNAMES    4  /* bucket scan: NUL-separated key names */
 #define CHECKSUM_KEY_BUCKETS     5  /* bucket scan: pg_atomic_uint64[2 * nbuckets] */
+#define CHECKSUM_KEY_WANTED      6  /* row scan: bool[nbuckets] */
+#define CHECKSUM_KEY_STS         7  /* row scan: SharedTuplestore */
+#define CHECKSUM_KEY_FILESET     8  /* row scan: SharedFileSet */
 
 /*
  * Blocks claimed per atomic fetch during a parallel scan: at least
@@ -85,21 +91,40 @@ extern uint32 pg_integrity_checksums_block_chunk(BlockNumber nblocks);
 extern bool pg_integrity_checksums_parallel_consume(ChecksumParallelState *state,
                                                    uint32 chunk,
                                                    uint32 *start, uint32 *end);
-extern void pg_integrity_checksums_parallel_scan_buckets(Oid reloid,
-                                                         uint32 nblocks,
-                                                         int workers,
-                                                         ChecksumAlgo algo,
-                                                         uint32 nbuckets,
-                                                         int nkeys,
-                                                         char **keynames,
-                                                         Snapshot snapshot,
-                                                         ChecksumLogicalAccum *acc32,
-                                                         ChecksumLogicalAccum64 *acc64);
+/*
+ * A parallel scan of one heap relation for checksum_diff.c: key buckets,
+ * block ranges (blocks_per_range > 0, nbuckets ranges) or the rows of the
+ * wanted key buckets (rows).  Sums are added to acc32 or acc64; rows are
+ * handed to row_cb, in no particular order.
+ */
+typedef struct ChecksumDiffParallelScan
+{
+    Oid         reloid;
+    uint32      nblocks;
+    int         workers;
+    ChecksumAlgo algo;
+    uint32      nbuckets;
+    int         nkeys;
+    char      **keynames;
+    uint32      blocks_per_range;
+    bool        rows;
+    const bool *wanted;         /* rows: NULL for every bucket */
+    ChecksumLogicalAccum *acc32;
+    ChecksumLogicalAccum64 *acc64;
+    void        (*row_cb) (void *record, void *arg);
+    void       *row_arg;
+} ChecksumDiffParallelScan;
 
-/* Bucket checksums (checksum_diff.c), one participant's share. */
+extern void pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallelScan *scan,
+                                                      Snapshot snapshot);
+
+/* checksum_diff.c: one participant's share of a parallel diff scan */
+struct SharedTuplestoreAccessor;
 extern void pg_table_bucket_parallel_task(ChecksumParallelState *pstate,
                                           char **keynames,
                                           pg_atomic_uint64 *shared,
+                                          const bool *wanted,
+                                          struct SharedTuplestoreAccessor *rows,
                                           Snapshot snapshot);
 extern void pg_integrity_checksums_parallel_scan_database(bool physical,
                                                            ChecksumRelationItem *items,

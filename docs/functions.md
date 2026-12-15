@@ -647,12 +647,13 @@ and accept every algorithm of the generic API (`fnv64` is the default) as
 `algorithm`.  The key hash that assigns a row to a bucket is always 64-bit
 FNV-1a, so the buckets of a row are the same whichever algorithm computes the
 checksums.
-`pg_table_bucket_checksums` hands chunks of blocks to parallel workers when
+The three functions hand chunks of blocks to parallel workers when
 `pg_integrity_checksums.workers` is above zero, like the table checksums (not
 for temporary tables, nor for a partition whose columns are in another order
 than the partitioned table's); the result is the same as a serial scan.
-`pg_table_row_checksums` and `pg_table_block_checksums` always run in the
-calling backend.
+`pg_table_row_checksums` and `pg_table_block_checksums` use workers since
+2.10; the block range function only with at most 1,048,576 ranges (it keeps
+one accumulator per range).
 
 The row checksums are the logical tuple checksums, and each bucket or range is
 aggregated like `pg_table_logical_checksum`: the checksum of one bucket that
@@ -698,7 +699,8 @@ SELECT * FROM pg_table_bucket_checksums('order_lines', 256,
 **`-> TABLE(bucket integer, key_hash bytea, key text, row_checksum bytea, ctid tid, tableoid regclass)`**
 
 One row per visible row whose bucket is in `only_buckets` (every row when it
-is `NULL`), in physical order.  `buckets` and `key_columns` must be the values
+is `NULL`), in physical order for a serial scan and in no particular order
+with parallel workers: add `ORDER BY` when the order matters.  `buckets` and `key_columns` must be the values
 passed to `pg_table_bucket_checksums`.
 
 | Column | Meaning |

@@ -2,6 +2,13 @@ Revision history for pg_integrity_checksums (formerly pg_checksums)
 
 Unreleased
 
+    - Feature: pg_table_row_checksums() and pg_table_block_checksums() use
+      parallel workers (pg_integrity_checksums.workers), like
+      pg_table_bucket_checksums().  Block ranges are summed per range by each
+      participant (up to 1,048,576 ranges, otherwise serially); rows of the
+      wanted buckets go through a shared tuplestore to the calling backend,
+      so with workers they come in no particular order.  Results are the
+      same as a serial scan; about 4 times faster with 4 workers.
     - Feature: pg_integrity_checksums_progress() shows the checksum scans
       running now, one row per backend, like the pg_stat_progress_* views:
       the relation being read and its blocks done and total (claimed by all

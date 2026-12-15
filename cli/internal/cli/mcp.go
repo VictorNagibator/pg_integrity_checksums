@@ -100,7 +100,7 @@ func runMCP(ctx context.Context, args []string, stderr io.Writer) int {
 		SourceDSN: *sourceDSN,
 		TargetDSN: *targetDSN,
 		Connect:   pgdb.ConnectOptions{Timeout: *connectTimeout, ApplicationName: *applicationName},
-		Side:      pgdb.CompareOptions{Workers: *workers, Timeout: *timeout},
+		Side:      pgdb.SideOptions{Workers: *workers, Timeout: *timeout},
 		Scope: baseline.Scope{
 			Schemas:        schemas,
 			ExcludeSchemas: excludeSchemas,

@@ -17,7 +17,7 @@ concurrency:
 jobs:
   linux-s390x:
     name: Linux s390x / PostgreSQL 16
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
 
     steps:

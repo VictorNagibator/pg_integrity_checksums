@@ -48,13 +48,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        os: [ubuntu-26.04, ubuntu-26.04-arm]
         arch: [x86_64, arm64]
         pg: ${{ github.event_name == 'pull_request' && fromJSON('[12,16,19]') || fromJSON('[12,13,14,15,16,17,18,19]') }}
         exclude:
-          - os: ubuntu-24.04
+          - os: ubuntu-26.04
             arch: arm64
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-26.04-arm
             arch: x86_64
 
     steps:
@@ -76,7 +76,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: pg${{ matrix.pg }}
-          key: pg-linux-${{ matrix.pg }}-${{ matrix.arch }}-${{ steps.pgref.outputs.ref }}-v1
+          key: pg-linux-${{ matrix.os }}-${{ matrix.pg }}-${{ matrix.arch }}-${{ steps.pgref.outputs.ref }}-v1
 
       - name: Fetch pinned PostgreSQL source
         run: |
@@ -92,6 +92,8 @@ jobs:
         run: |
           PG_SRC="$PWD/postgres-REL_$PG"_STABLE
           PREFIX="$PWD/pg$PG"
+          CFLAGS="$(bash .github/scripts/pg-cflags.sh "$PG") -O2"
+          export CFLAGS
           cd "$PG_SRC"
           ./configure \
             --prefix="$PREFIX" \
@@ -155,7 +157,7 @@ jobs:
   # FreeBSD - every PostgreSQL version on amd64 and arm64.
   freebsd:
     name: FreeBSD ${{ matrix.arch }} / PostgreSQL ${{ matrix.pg }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     env:
       PG: ${{ matrix.pg }}
@@ -494,19 +496,9 @@ jobs:
           set -e
           PREFIX="$(pwd)/pg-${{ matrix.pg_version }}"
           cd "postgres-REL_${{ matrix.pg_version }}_STABLE"
-          # GCC 16 defaults to C23, where bool is a keyword. Older
-          # PostgreSQL branches still contain "typedef unsigned char bool",
-          # so build every branch as C17 instead of the compiler default.
-          export CFLAGS="-std=gnu17"
-          # GCC 14 turned several formerly warning-only diagnostics (implicit
-          # function declarations, incompatible pointer types, ...) into errors
-          # by default. PostgreSQL 12 and 13 predate that change, so keep them
-          # as warnings for the legacy branches.
-          case "${{ matrix.pg_version }}" in
-            12|13)
-              CFLAGS="$CFLAGS -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=int-conversion"
-              ;;
-          esac
+          # C17 and GCC 14+ compatibility flags for older branches.
+          CFLAGS="$(bash ../.github/scripts/pg-cflags.sh "${{ matrix.pg_version }}")"
+          export CFLAGS
           # PostgreSQL 19 checks libpq with libpq_check.pl, which runs native
           # Perl and needs a Windows path for nm.
           export NM="$(cygpath -w "$(command -v nm)")"

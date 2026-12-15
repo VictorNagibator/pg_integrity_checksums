@@ -196,8 +196,10 @@ jobs:
           mem: 4096
           cpu: 4
           envs: 'PG'
+          # No separate "pkg update": pkg install refreshes the catalogue
+          # itself, and pkg update also fetches and compresses the file list
+          # of every package, which takes ~13 minutes under aarch64 emulation.
           prepare: |
-            pkg update
             pkg install -y gmake bison flex curl p5-IPC-Run
           run: |
             set -e

@@ -190,8 +190,10 @@ Long repeatable-read transactions hold an `xmin` horizon and can delay
 
 Scans take `AccessShareLock` on relations.  Table, page, cell, tuple and index
 functions require `SELECT` and reject row-level-security relations because a
-direct heap scan cannot apply RLS policies.  Database-level functions require
-superuser.
+direct heap scan cannot apply RLS policies.  Database-level functions are not
+executable by `PUBLIC`; a role granted `EXECUTE` is checked for `SELECT` (and
+RLS) on each relation as the scan reaches it, after locking it.  Superusers
+skip the check.
 
 Pages are validated and tuple visibility is checked under a buffer share
 lock.  Logical checksums then hash the visible tuples with the buffer only
@@ -242,12 +244,14 @@ The implementation is split into a small set of translation units in `src/`; ins
 | `checksum_utility.c` | generic data/text checksum helpers |
 | `checksum_diff.c` | key bucket, row and block range checksums for locating differing rows |
 | `checksum_sequence.c` | logical sequence checksums (definition plus `last_value`/`is_called`) |
+| `checksum_progress.c` | progress of running scans in the backend status, and `pg_integrity_checksums_progress()` |
 | `checksum_internal.h` | core definitions every module uses: algorithms, accumulators, database scan items, PostgreSQL 12 compatibility, backend helpers |
 | `checksum_hash.h` | inline byte hashing, hash combination and accumulator steps |
 | `checksum_types.h` | canonical value encoding and per-column hashing hints |
 | `checksum_validation.h` | relation, page and tuple validation; page masking |
 | `checksum_tuple.h` | tuple lookup by TID and tuple/row hashing |
 | `checksum_parallel.h` | shared-memory state and entry points of parallel scans |
+| `checksum_progress.h` | progress reporting of block readers and database scans |
 | `checksum_scan.h` | block sources and readers, heap and index block scans |
 | `checksum_relation.h` | table, index and database checksums shared between modules |
 | `checksum_database.h` | interfaces private to the three `checksum_database*.c` files |

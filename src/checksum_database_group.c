@@ -128,6 +128,11 @@ compute_logical_group(ChecksumRelationItem *items, int n, ChecksumAlgo algo,
     int         i;
 
     rel = relation_open(items[0].reloid, AccessShareLock);
+
+    /* SELECT on the table covers its indexes; see compute_database_item(). */
+    if (!superuser())
+        pg_integrity_checksums_require_select(items[0].reloid);
+
     pg_integrity_checksums_check_relation_kind(rel, true, true);
 
     /*

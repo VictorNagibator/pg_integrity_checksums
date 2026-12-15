@@ -353,15 +353,21 @@ SELECT pg_database_logical_checksums(relations => ARRAY['dbrel.empty'::regclass]
 
 -- Superuser only, like the aggregate database functions.
 CREATE ROLE regress_dbrel_user;
-GRANT EXECUTE ON FUNCTION pg_database_logical_checksums(boolean, boolean, regclass[], text)
+GRANT EXECUTE ON FUNCTION pg_database_logical_checksums(boolean, boolean, regclass[], text, boolean)
     TO regress_dbrel_user;
 SET ROLE regress_dbrel_user;
-SELECT * FROM pg_database_logical_checksums();
-ERROR:  must be superuser to compute database checksum
+-- With EXECUTE the role may call it (an empty list reads nothing; the grant
+-- test covers SELECT on the relations); without EXECUTE it is refused.
+SELECT count(*) FROM pg_database_logical_checksums(relations => ARRAY[]::regclass[]);
+ count 
+-------
+     0
+(1 row)
+
 SELECT * FROM pg_database_physical_checksums();
 ERROR:  permission denied for function pg_database_physical_checksums
 RESET ROLE;
-REVOKE EXECUTE ON FUNCTION pg_database_logical_checksums(boolean, boolean, regclass[], text)
+REVOKE EXECUTE ON FUNCTION pg_database_logical_checksums(boolean, boolean, regclass[], text, boolean)
     FROM regress_dbrel_user;
 DROP ROLE regress_dbrel_user;
 -- Cleanup.

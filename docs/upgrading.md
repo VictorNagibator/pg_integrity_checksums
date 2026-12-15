@@ -55,6 +55,13 @@ These notes cover what to check when upgrading.
 
 ### 2.10 (unreleased)
 
+- **Parallel row and block range checksums.**  With
+  `pg_integrity_checksums.workers` above zero, `pg_table_row_checksums`
+  returns its rows in no particular order; add `ORDER BY` if you relied on
+  the physical order.
+- **Progress of long scans.**  `pg_integrity_checksums_progress()` shows the
+  relation, blocks and relations of the checksum scans running now (see
+  [Progress of Running Scans](functions.md#progress-of-running-scans)).
 - **NULL in 64-bit logical checksums.**  With `fnv64` and `xxh3` a NULL was
   hashed as `0x00000000FFFFFFFF`, the 32-bit marker zero-extended, while
   non-NULL values are only kept away from the 64-bit marker
@@ -62,6 +69,22 @@ These notes cover what to check when upgrading.
   as `0xFFFFFFFFFFFFFFFF`: `pg_cell_checksum(..., 'fnv64')` returns
   `\xffffffffffffffff` for a NULL cell, and 64-bit logical checksums of
   anything that contains a NULL change.  Re-capture CLI v2 baselines.
+- **Database functions without superuser.**  `EXECUTE` on the database-level
+  functions stays revoked from `PUBLIC`, but a superuser can now grant it: the
+  role then needs `SELECT` on every relation the scan reads (see
+  [Database Level Functions](functions.md#database-level-functions)).
+  Superusers are not affected.
+- **Sequences in database checksums, opt-in.**  `pg_database_logical_checksum`
+  (both overloads) and `pg_database_logical_checksums` take
+  `include_sequences` (default `false`).  Values do not change unless you pass
+  it.
+- **The update re-creates these functions.**  An argument cannot be added in
+  place, so `ALTER EXTENSION pg_integrity_checksums UPDATE` drops and creates
+  them again.  `EXECUTE` granted on them is lost: grant it again, now with the
+  new signatures (for example
+  `pg_database_logical_checksum(boolean, boolean, boolean)`).  A view or
+  function that depends on them makes the update fail; drop it first and
+  re-create it afterwards.
 
 ### 2.9.2
 
@@ -150,7 +173,7 @@ What changes:
 table differ: `pg_database_logical_checksums()` and
 `pg_database_physical_checksums()` return the checksum of every relation of a
 database scan (see
-[Database Level Functions](functions.md#database-level-functions-superuser-only)),
+[Database Level Functions](functions.md#database-level-functions)),
 and `pg_table_bucket_checksums()`, `pg_table_row_checksums()` and
 `pg_table_block_checksums()` split a logical table checksum by key bucket or
 block range down to single rows (see

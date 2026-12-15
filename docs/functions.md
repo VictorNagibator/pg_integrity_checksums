@@ -18,8 +18,9 @@ New to the extension? Read [Getting started](getting-started.md) and
 | Index logical | `pg_index_logical_checksum(regclass, text)` | `pg_index_logical_checksum(regclass)` |
 | Sequence logical | `pg_sequence_logical_checksum(regclass, text)` | `pg_sequence_logical_checksum(regclass)` |
 | Database physical | `pg_database_physical_checksum(boolean, boolean, text)` | `pg_database_physical_checksum(boolean, boolean)` |
-| Database logical | `pg_database_logical_checksum(boolean, boolean, text)` | `pg_database_logical_checksum(boolean, boolean)` |
-| Database, per relation | `pg_database_physical_checksums(boolean, boolean, regclass[], text)` / `pg_database_logical_checksums(boolean, boolean, regclass[], text)` | same functions (`algorithm` defaults to `fnv32`) |
+| Database logical | `pg_database_logical_checksum(boolean, boolean, text, boolean)` | `pg_database_logical_checksum(boolean, boolean, boolean)` |
+| Database, per relation | `pg_database_physical_checksums(boolean, boolean, regclass[], text)` / `pg_database_logical_checksums(boolean, boolean, regclass[], text, boolean)` | same functions (`algorithm` defaults to `fnv32`) |
+| Progress of running scans | — | `pg_integrity_checksums_progress()` |
 | Data/text | `pg_data_checksum(bytea, bigint, text)` / `pg_text_checksum(text, bigint, text)` | `pg_data_checksum(bytea, integer)` / `pg_text_checksum(text, integer)` |
 | Key buckets (logical) | `pg_table_bucket_checksums(regclass, integer, text[], text)` | — |
 | Rows of buckets (logical) | `pg_table_row_checksums(regclass, integer, integer[], text[], text)` | — |
@@ -324,18 +325,43 @@ ORDER BY 1;
   not enough).  Returns NULL for an unlogged sequence on a standby, which has
   no state to read.  Fails for a relation that is not a sequence.
 
-Sequences are not part of `pg_database_logical_checksum` or
-`pg_database_logical_checksums`; including them would change existing
-database checksum values.  The [CLI](cli.md) captures them as objects of
-their own.
+`pg_database_logical_checksum` and `pg_database_logical_checksums` include
+sequences only with `include_sequences => true` (since 2.10).  They are left
+out by default because a physical standby or a logical replica does not have
+its primary's sequence state, so including them would make database checksums
+of a primary and its replicas differ.  The [CLI](cli.md) captures sequences
+as objects of their own.
 
-### Database Level Functions (Superuser Only)
+### Database Level Functions
+
+**Privileges.**  `EXECUTE` on every database-level function is revoked from
+`PUBLIC`.  A superuser can run them, or grant them to a monitoring role
+(before 2.10 they were superuser-only):
+
+```sql
+GRANT EXECUTE ON FUNCTION
+    pg_database_logical_checksum(boolean, boolean, boolean),
+    pg_database_logical_checksums(boolean, boolean, regclass[], text, boolean)
+    TO monitoring;
+GRANT pg_read_all_data TO monitoring;   -- PostgreSQL 14+; or GRANT SELECT ...
+```
+
+Such a role needs what the relation-level functions need, for every relation
+the scan reads: `SELECT` on the table (for an index, on its table; for a TOAST
+relation, on the table that owns it; for a sequence, on the sequence), and no
+row-level security in its way (`BYPASSRLS` or ownership lifts it).  Leaf
+partitions are scanned as relations of their own, so `SELECT` on a
+partitioned table is not enough.  A relation the role cannot read fails the
+call, naming it; with `pg_integrity_checksums.strict = off` it is reported as
+an `error` row (or a warning for the aggregate functions) and left out.  The
+check is made when the scan reaches the relation, after locking it, and
+parallel workers make it as the calling role.  A checksum of a relation the
+role cannot read would tell something about its content, which is why
+`EXECUTE` alone is not enough.
 
 **`pg_database_physical_checksum(boolean, boolean) -> bigint`**
 
-Aggregates physical relation checksums for entire database.  Superuser-only;
-the check is enforced in C (the SQL functions are security invoker, so
-`superuser()` sees the calling session user).
+Aggregates physical relation checksums for entire database.
 
 ```sql
 -- Database physical checksum (excluding system tables)
@@ -378,14 +404,20 @@ aborted.  Run with `pg_integrity_checksums.workers = 0` (the default) to get the
 skip-with-warning behavior on PostgreSQL 12-16.  Serial scans and parallel
 scans on PostgreSQL 17+ isolate errors as described above.
 
-**`pg_database_logical_checksum(include_system boolean, include_indexes boolean) -> bigint`**
+**`pg_database_logical_checksum(include_system boolean, include_indexes boolean, include_sequences boolean) -> bigint`**
 
 Aggregates canonical logical checksums for the database.  Tables without a
 primary key are included.  TOAST relations are skipped: their content is
 covered when the parent table detoasts the values.  `include_indexes`
 (default true) controls whether logical index checksums are included; because
 they are derived from table data, they do not change when dead index entries
-are vacuumed.
+are vacuumed.  `include_sequences` (default false, since 2.10) adds the
+[logical checksum of every sequence](#sequence-level-functions-logical-only):
+use it to check a dump, a migration or a copy, not a replica, whose sequence
+state differs from its primary's.  Unlogged sequences are left out on a
+standby, which has no state for them.  The generic overload takes it as its
+fourth argument: `pg_database_logical_checksum(boolean, boolean, text,
+include_sequences boolean)`.
 
 Each relation's checksum is combined with its qualified name
 (`schema.relname`) before it is aggregated, so moving rows from one table to
@@ -394,7 +426,7 @@ OID, is used so that the value survives a dump and restore; renaming a
 relation or moving it to another schema therefore changes the database
 checksum, although the relation's own logical checksum does not change.
 
-Superuser-only (enforced in C).
+See [Privileges](#database-level-functions) above.
 
 ```sql
 -- Database logical checksum, including indexes
@@ -402,9 +434,12 @@ SELECT pg_database_logical_checksum(false, true);
 
 -- Tables only
 SELECT pg_database_logical_checksum(false, false);
+
+-- Tables, indexes and sequences, after a dump and restore
+SELECT pg_database_logical_checksum(include_sequences => true);
 ```
 
-**`pg_database_logical_checksums(include_system, include_indexes, relations, algorithm)`**
+**`pg_database_logical_checksums(include_system, include_indexes, relations, algorithm, include_sequences)`**
 **`pg_database_physical_checksums(include_system, include_toast, relations, algorithm)`**
 
 Set-returning variants (since 2.8) that return the checksum of every relation
@@ -418,6 +453,7 @@ optional:
 | `include_indexes` / `include_toast` | `true` / `false` | As in `pg_database_logical_checksum` / `pg_database_physical_checksum` |
 | `relations regclass[]` | `NULL` (all) | Only return these relations.  Listed relations that the scan would not include (a catalog without `include_system`, a view, a temporary table) return no row; `NULL` elements are ignored |
 | `algorithm text` | `'fnv32'` | `fnv32`, `fnv64`, `crc32c` or `xxh3` |
+| `include_sequences` | `false` | Logical only (since 2.10): also return sequences, as in `pg_database_logical_checksum` |
 
 Each row has these columns:
 
@@ -425,7 +461,7 @@ Each row has these columns:
 |---|---|---|
 | `relid` | `regclass` | The relation |
 | `schema_name`, `rel_name` | `name` | Its qualified name, as of the scan snapshot |
-| `relkind` | `"char"` | `r` table, `m` materialized view, `i` index, `t` TOAST table |
+| `relkind` | `"char"` | `r` table, `m` materialized view, `i` index, `t` TOAST table, `S` sequence |
 | `checksum` | `bytea` | The relation's checksum; `NULL` unless `status` is `ok` |
 | `status` | `text` | `ok`, `skipped` (no checksum in this mode, for example an invalid index) or `error` |
 | `reason` | `text` | Why the relation was skipped or failed; `NULL` for `ok` |
@@ -446,7 +482,7 @@ indexes.  Strict mode applies: with `strict = on` a relation without a usable
 checksum fails the call; with `strict = off` it is returned with status
 `skipped` or `error` (the per-relation warning carries the error message).
 A relation dropped while the scan runs is left out.  Rows are ordered by
-schema and relation name.  Superuser-only (enforced in C).
+schema and relation name.  See [Privileges](#database-level-functions) above.
 
 ```sql
 -- Every relation of the database
@@ -468,6 +504,42 @@ FROM pg_database_logical_checksums() AS n
 FULL JOIN checksums_before AS b USING (relid)
 WHERE n.checksum IS DISTINCT FROM b.checksum;
 ```
+
+### Progress of Running Scans
+
+**`pg_integrity_checksums_progress()`** (since 2.10) returns one row for
+every backend that is running a checksum scan, as the `pg_stat_progress_*`
+views do for PostgreSQL's own commands:
+
+| Column | Type | Content |
+|---|---|---|
+| `pid` | `integer` | The backend running the scan |
+| `datid`, `datname` | `oid`, `name` | Its database |
+| `scan` | `text` | `relation` (a table, index or partition scan) or `database` |
+| `relid` | `oid` | The relation being read |
+| `blocks_total`, `blocks_done` | `bigint` | Blocks of that relation (or of the requested block range); in a parallel scan, the blocks claimed by all participants |
+| `relations_total`, `relations_done` | `bigint` | For a database scan, its relations (a table and its indexes read together count as several); `NULL` otherwise |
+
+```sql
+-- How far is the nightly database checksum?
+SELECT pid, datname, relid::regclass, blocks_done, blocks_total,
+       relations_done, relations_total
+FROM pg_integrity_checksums_progress();
+```
+
+* Only the backend that runs the SQL function reports; parallel workers do
+  not appear on their own (`pg_stat_activity.leader_pid` lists them).
+* A scan that runs inside another command reporting progress, such as
+  `COPY (SELECT pg_table_logical_checksum(...)) TO ...`, does not report, to
+  leave that command's progress in `pg_stat_progress_copy` intact.
+* Logical checksums of single rows, cells and sequences are not reported:
+  they read a block or two.
+* Everyone may call it.  Scans of other roles show `pid`, `datid` and
+  `datname` only, unless the caller has the privileges of that role or of
+  `pg_read_all_stats`, as in `pg_stat_activity`.
+* The data comes from the backend status that `pg_stat_progress_*` use, under
+  a command code of the extension, so it needs no `shared_preload_libraries`.
+  `track_activities = off` turns it off, as it does those views.
 
 ### Utility Functions
 
@@ -575,12 +647,13 @@ and accept every algorithm of the generic API (`fnv64` is the default) as
 `algorithm`.  The key hash that assigns a row to a bucket is always 64-bit
 FNV-1a, so the buckets of a row are the same whichever algorithm computes the
 checksums.
-`pg_table_bucket_checksums` hands chunks of blocks to parallel workers when
+The three functions hand chunks of blocks to parallel workers when
 `pg_integrity_checksums.workers` is above zero, like the table checksums (not
 for temporary tables, nor for a partition whose columns are in another order
 than the partitioned table's); the result is the same as a serial scan.
-`pg_table_row_checksums` and `pg_table_block_checksums` always run in the
-calling backend.
+`pg_table_row_checksums` and `pg_table_block_checksums` use workers since
+2.10; the block range function only with at most 1,048,576 ranges (it keeps
+one accumulator per range).
 
 The row checksums are the logical tuple checksums, and each bucket or range is
 aggregated like `pg_table_logical_checksum`: the checksum of one bucket that
@@ -626,7 +699,8 @@ SELECT * FROM pg_table_bucket_checksums('order_lines', 256,
 **`-> TABLE(bucket integer, key_hash bytea, key text, row_checksum bytea, ctid tid, tableoid regclass)`**
 
 One row per visible row whose bucket is in `only_buckets` (every row when it
-is `NULL`), in physical order.  `buckets` and `key_columns` must be the values
+is `NULL`), in physical order for a serial scan and in no particular order
+with parallel workers: add `ORDER BY` when the order matters.  `buckets` and `key_columns` must be the values
 passed to `pg_table_bucket_checksums`.
 
 | Column | Meaning |

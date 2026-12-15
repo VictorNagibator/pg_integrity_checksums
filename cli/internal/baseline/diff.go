@@ -40,10 +40,10 @@ func (s Summary) HasChanges() bool {
 	return s.Changed > 0 || s.SchemaChanged > 0 || s.New > 0 || s.Missing > 0
 }
 
-// Compare matches objects by their stable key and produces a deterministic,
+// Diff matches objects by their stable key and produces a deterministic,
 // sorted change list. It is used both by verify (baseline vs database) and by
 // diff (old baseline vs new baseline).
-func Compare(oldObjects, currentObjects []Object) ([]Change, Summary) {
+func Diff(oldObjects, currentObjects []Object) ([]Change, Summary) {
 	oldMap := make(map[string]Object, len(oldObjects))
 	for _, o := range oldObjects {
 		oldMap[o.Key()] = o

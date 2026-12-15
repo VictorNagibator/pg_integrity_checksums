@@ -2,6 +2,21 @@ Revision history for pg_integrity_checksums (formerly pg_checksums)
 
 Unreleased
 
+    - Feature: pg_table_row_checksums() and pg_table_block_checksums() use
+      parallel workers (pg_integrity_checksums.workers), like
+      pg_table_bucket_checksums().  Block ranges are summed per range by each
+      participant (up to 1,048,576 ranges, otherwise serially); rows of the
+      wanted buckets go through a shared tuplestore to the calling backend,
+      so with workers they come in no particular order.  Results are the
+      same as a serial scan; about 4 times faster with 4 workers.
+    - Feature: pg_integrity_checksums_progress() shows the checksum scans
+      running now, one row per backend, like the pg_stat_progress_* views:
+      the relation being read and its blocks done and total (claimed by all
+      participants of a parallel scan), and for a database scan its
+      relations done and total.  It uses the backend status fields of the
+      progress views under a command code of the extension, so it needs no
+      shared_preload_libraries; a scan run inside a command that reports
+      progress itself (COPY) does not report.
     - Fix (changes values): with the 64-bit algorithms (fnv64, xxh3) a NULL
       was hashed in logical checksums as the 32-bit NULL marker zero-extended,
       0x00000000FFFFFFFF, rather than the 64-bit marker 0xFFFFFFFFFFFFFFFF.
@@ -12,6 +27,26 @@ Unreleased
       databases that contain a NULL change, and so do CLI v2 baselines of
       such tables: re-capture them.  fnv32 and crc32c values and physical
       checksums do not change.
+    - Feature: the database-level functions no longer require superuser.
+      EXECUTE on them stays revoked from PUBLIC; a role that is granted it
+      needs SELECT on every relation the scan reads (on the table for an
+      index, on the owning table for a TOAST relation, on the sequence for a
+      sequence) and no row-level security, checked after the relation is
+      locked, also in parallel workers.  A relation the role cannot read
+      fails the call naming it (an error row or a warning with strict =
+      off).  pg_read_all_data (PostgreSQL 14+) covers every table.
+    - Feature: pg_database_logical_checksum() and
+      pg_database_logical_checksums() take include_sequences (default
+      false).  With it, sequences are part of the scan: their logical
+      checksums (pg_sequence_logical_checksum) are aggregated under their
+      qualified names like tables, and pg_database_logical_checksums()
+      returns them with relkind 'S'.  Unlogged sequences are left out on a
+      standby.  They stay out by default because a physical standby or a
+      logical replica does not have its primary's sequence state.  No
+      checksum value changes.  The update to 2.10.0 drops and re-creates
+      these three functions: EXECUTE granted on them is lost (grant it
+      again), and a view or function that depends on them must be dropped
+      before ALTER EXTENSION UPDATE.
 
 2.9.2   2026-11-24
 

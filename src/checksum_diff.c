@@ -27,10 +27,12 @@
  * Row checksums are the same canonical logical row hashes that
  * pg_table_logical_checksum() aggregates, and each bucket is aggregated the
  * same way, so with one bucket the bucket checksum equals the table checksum.
- * Bucket scans hand chunks of blocks to parallel workers, like a table scan,
- * when pg_integrity_checksums.workers allows it; each participant keeps its
- * own bucket accumulators and adds them to a shared array at the end.  Row
- * and block range scans always run in the calling backend.
+ * The three scans hand chunks of blocks to parallel workers, like a table
+ * scan, when pg_integrity_checksums.workers allows it.  For buckets and block
+ * ranges each participant keeps its own accumulators and adds them to a
+ * shared array at the end (a block range is a bucket chosen by block
+ * number).  For rows each participant writes the rows of the wanted buckets
+ * to a shared tuplestore, which the leader reads into the result.
  *
  *-------------------------------------------------------------------------
  */
@@ -54,6 +56,7 @@
 #include "utils/lsyscache.h"
 #include "utils/rel.h"
 #include "utils/syscache.h"
+#include "utils/sharedtuplestore.h"
 #include "utils/tuplestore.h"
 
 #include "checksum_internal.h"
@@ -100,14 +103,36 @@ typedef struct DiffScanState
     /* DIFF_BUCKETS */
     ChecksumLogicalAccum *acc32;
     ChecksumLogicalAccum64 *acc64;
+    uint32      blocks_per_range;   /* > 0: buckets are ranges of blocks */
 
     /* DIFF_ROWS */
-    bool       *wanted;         /* NULL means every bucket */
+    const bool *wanted;         /* NULL means every bucket */
+    SharedTuplestoreAccessor *shared_rows;  /* parallel: rows go here */
     Tuplestorestate *store;
     TupleDesc   resultdesc;
     int         nkeyout;        /* number of columns in the key text */
     FmgrInfo   *keyout;         /* output function of each key column */
 } DiffScanState;
+
+/*
+ * DiffRowRecord - one result row of a parallel row scan, as stored in the
+ * shared tuplestore
+ *
+ * The tuplestore only reads t_len, the length of what it stores, so a record
+ * needs no tuple descriptor: workers need not build one for the result.
+ * The key text follows the fixed fields, without a varlena header.
+ */
+typedef struct DiffRowRecord
+{
+    uint32      t_len;          /* as in MinimalTupleData: whole length */
+    int32       bucket;
+    uint64      key_hash;
+    uint64      row_hash;
+    Oid         tableoid;
+    BlockNumber blkno;
+    OffsetNumber offnum;
+    char        key[FLEXIBLE_ARRAY_MEMBER];
+} DiffRowRecord;
 
 /*-------------------------------------------------------------------------
  * Helpers
@@ -468,6 +493,19 @@ diff_tuple_visitor(Relation rel, Page page, BlockNumber blkno,
 
     logical_row_deform(hasher, tuple);
 
+    /* A block range: a bucket chosen by block number, every row counts. */
+    if (state->blocks_per_range > 0)
+    {
+        row_hash = logical_row_hash_values(hasher, state->algo);
+        bucket = blkno / state->blocks_per_range;
+        if (checksum_algo_is32(state->algo))
+            logical_accum_add(&state->acc32[bucket], (uint32) row_hash);
+        else
+            logical_accum_add64(&state->acc64[bucket], row_hash);
+        MemoryContextReset(hasher->rowcxt);
+        return;
+    }
+
     /* The whole-row key reuses the 64-bit row checksum. */
     if (state->nkeys == 0 && state->algo == CHECKSUM_ALGO_FNV64)
         row_hash = logical_row_hash_values(hasher, CHECKSUM_ALGO_FNV64);
@@ -491,6 +529,29 @@ diff_tuple_visitor(Relation rel, Page page, BlockNumber blkno,
             logical_accum_add(&state->acc32[bucket], (uint32) row_hash);
         else
             logical_accum_add64(&state->acc64[bucket], row_hash);
+    }
+    else if (state->shared_rows != NULL)
+    {
+        text       *key;
+        Size        keylen;
+        DiffRowRecord *record;
+        MemoryContext oldcontext;
+
+        oldcontext = MemoryContextSwitchTo(hasher->rowcxt);
+        key = diff_key_text(state);
+        keylen = VARSIZE_ANY_EXHDR(key);
+        record = palloc(offsetof(DiffRowRecord, key) + keylen);
+        record->t_len = offsetof(DiffRowRecord, key) + keylen;
+        record->bucket = (int32) bucket;
+        record->key_hash = key_hash;
+        record->row_hash = row_hash;
+        record->tableoid = RelationGetRelid(rel);
+        record->blkno = blkno;
+        record->offnum = offnum;
+        memcpy(record->key, VARDATA_ANY(key), keylen);
+        MemoryContextSwitchTo(oldcontext);
+
+        sts_puttuple(state->shared_rows, NULL, (MinimalTuple) record);
     }
     else
     {
@@ -572,6 +633,35 @@ diff_bucket_workers(Relation rel, BlockNumber nblocks)
 }
 
 /*
+ * diff_put_row_record - add one row of a parallel row scan to the result
+ */
+static void
+diff_put_row_record(void *rec, void *arg)
+{
+    DiffRowRecord *record = (DiffRowRecord *) rec;
+    DiffScanState *state = (DiffScanState *) arg;
+    Datum       values[6];
+    bool        nulls[6] = {false, false, false, false, false, false};
+    ItemPointerData tid;
+    Size        keylen = record->t_len - offsetof(DiffRowRecord, key);
+
+    ItemPointerSet(&tid, record->blkno, record->offnum);
+    values[0] = Int32GetDatum(record->bucket);
+    values[1] = PointerGetDatum(checksum_bytea(record->key_hash, 8));
+    values[2] = PointerGetDatum(cstring_to_text_with_len(record->key, keylen));
+    values[3] = PointerGetDatum(checksum_bytea(record->row_hash,
+                                               checksum_algo_len(state->algo)));
+    values[4] = PointerGetDatum(&tid);
+    values[5] = ObjectIdGetDatum(record->tableoid);
+
+    tuplestore_putvalues(state->store, state->resultdesc, values, nulls);
+
+    pfree(DatumGetPointer(values[1]));
+    pfree(DatumGetPointer(values[2]));
+    pfree(DatumGetPointer(values[3]));
+}
+
+/*
  * diff_scan_relation - scan one heap relation (or the leaves of a
  * partitioned table) into the bucket accumulators or the result rows
  *
@@ -579,9 +669,8 @@ diff_bucket_workers(Relation rel, BlockNumber nblocks)
  * partitions: rows are hashed in the queried table's column order and key
  * columns are found by name.
  *
- * A bucket scan of a relation whose rows are hashed in their own column
- * order uses parallel workers when pg_integrity_checksums.workers allows it;
- * row scans always run in the calling backend.
+ * A relation whose rows are hashed in their own column order is scanned by
+ * parallel workers when pg_integrity_checksums.workers allows it.
  */
 static void
 diff_scan_relation(Relation rel, TupleDesc order_desc, Snapshot snapshot,
@@ -628,20 +717,31 @@ diff_scan_relation(Relation rel, TupleDesc order_desc, Snapshot snapshot,
      * whose columns are in another order than the queried table's is
      * scanned here.
      */
-    if (state->mode == DIFF_BUCKETS && order_desc == NULL)
+    if (order_desc == NULL)
         workers = diff_bucket_workers(rel, nblocks);
 
     if (workers > 0)
     {
-        pg_integrity_checksums_parallel_scan_buckets(RelationGetRelid(rel),
-                                                     nblocks, workers,
-                                                     state->algo,
-                                                     state->nbuckets,
-                                                     state->nkeys,
-                                                     state->keynames,
-                                                     snapshot,
-                                                     state->acc32,
-                                                     state->acc64);
+        ChecksumDiffParallelScan scan;
+
+        memset(&scan, 0, sizeof(scan));
+        scan.reloid = RelationGetRelid(rel);
+        scan.nblocks = nblocks;
+        scan.workers = workers;
+        scan.algo = state->algo;
+        scan.nbuckets = state->nbuckets;
+        scan.nkeys = state->nkeys;
+        scan.keynames = state->keynames;
+        scan.acc32 = state->acc32;
+        scan.acc64 = state->acc64;
+        if (state->mode == DIFF_ROWS)
+        {
+            scan.rows = true;
+            scan.wanted = state->wanted;
+            scan.row_cb = diff_put_row_record;
+            scan.row_arg = state;
+        }
+        pg_integrity_checksums_parallel_scan_diff(&scan, snapshot);
         return;
     }
 
@@ -658,17 +758,20 @@ diff_scan_relation(Relation rel, TupleDesc order_desc, Snapshot snapshot,
 
 /*
  * pg_table_bucket_parallel_task - one participant's share of a parallel
- * bucket scan
+ * bucket, block range or row scan
  *
  * Run by the leader and by every worker of
- * pg_integrity_checksums_parallel_scan_buckets(): claims chunks of blocks of
- * pstate->reloid until none remain, accumulates the visible rows into
- * private per-bucket accumulators and then adds those to the shared
- * (sum, count) pairs.
+ * pg_integrity_checksums_parallel_scan_diff(): claims chunks of blocks of
+ * pstate->reloid until none remain.  For buckets and block ranges it
+ * accumulates the visible rows into private per-bucket accumulators and
+ * then adds those to the shared (sum, count) pairs; for rows it writes the
+ * rows of the wanted buckets to its file of the shared tuplestore.
  */
 void
 pg_table_bucket_parallel_task(ChecksumParallelState *pstate, char **keynames,
-                              pg_atomic_uint64 *shared, Snapshot snapshot)
+                              pg_atomic_uint64 *shared, const bool *wanted,
+                              SharedTuplestoreAccessor *rows,
+                              Snapshot snapshot)
 {
     DiffScanState state;
     Relation    rel;
@@ -677,19 +780,27 @@ pg_table_bucket_parallel_task(ChecksumParallelState *pstate, char **keynames,
     uint32      b;
 
     memset(&state, 0, sizeof(state));
-    state.mode = DIFF_BUCKETS;
+    state.mode = pstate->rows ? DIFF_ROWS : DIFF_BUCKETS;
     state.algo = pstate->algo;
     state.nbuckets = pstate->nbuckets;
     state.nkeys = pstate->nkeys;
     state.keynames = keynames;
+    state.blocks_per_range = pstate->blocks_per_range;
+    state.wanted = wanted;
+    state.shared_rows = rows;
 
-    if (checksum_algo_is32(state.algo))
-        state.acc32 = palloc0(sizeof(ChecksumLogicalAccum) * state.nbuckets);
-    else
-        state.acc64 = palloc0(sizeof(ChecksumLogicalAccum64) * state.nbuckets);
+    if (state.mode == DIFF_BUCKETS)
+    {
+        if (checksum_algo_is32(state.algo))
+            state.acc32 = palloc0(sizeof(ChecksumLogicalAccum) * state.nbuckets);
+        else
+            state.acc64 = palloc0(sizeof(ChecksumLogicalAccum64) * state.nbuckets);
+    }
 
     rel = relation_open(pstate->reloid, AccessShareLock);
     diff_leaf_begin(rel, NULL, &state);
+    if (state.mode == DIFF_ROWS)
+        diff_init_key_output(rel, &state);
     bstrategy = GetAccessStrategy(BAS_BULKREAD);
 
     checksum_block_source_shared(&src, pstate);
@@ -699,6 +810,12 @@ pg_table_bucket_parallel_task(ChecksumParallelState *pstate, char **keynames,
     FreeAccessStrategy(bstrategy);
     diff_leaf_end(&state);
     relation_close(rel, AccessShareLock);
+
+    if (state.mode == DIFF_ROWS)
+    {
+        sts_end_write(rows);
+        return;
+    }
 
     for (b = 0; b < state.nbuckets; b++)
     {
@@ -850,6 +967,7 @@ pg_table_row_checksums(PG_FUNCTION_ARGS)
     if (!PG_ARGISNULL(2))
     {
         ArrayType  *arr = PG_GETARG_ARRAYTYPE_P(2);
+        bool       *wanted;
         Datum      *elems;
         bool       *elemnulls;
         int         nelems;
@@ -863,7 +981,8 @@ pg_table_row_checksums(PG_FUNCTION_ARGS)
         deconstruct_array(arr, INT4OID, sizeof(int32), true, 'i',
                           &elems, &elemnulls, &nelems);
 
-        state.wanted = palloc0(sizeof(bool) * state.nbuckets);
+        wanted = palloc0(sizeof(bool) * state.nbuckets);
+        state.wanted = wanted;
         for (i = 0; i < nelems; i++)
         {
             int32       b;
@@ -880,7 +999,7 @@ pg_table_row_checksums(PG_FUNCTION_ARGS)
                          errmsg("bucket %d is out of range for %u buckets",
                                 b, state.nbuckets)));
 
-            state.wanted[b] = true;
+            wanted[b] = true;
         }
     }
 
@@ -944,6 +1063,8 @@ pg_table_block_checksums(PG_FUNCTION_ARGS)
     BlockNumber nblocks;
     int32       per_range;
     uint64      start;
+    uint64      nranges;
+    int         workers = 0;
 
     store = pg_integrity_checksums_begin_srf(fcinfo, &resultdesc);
 
@@ -967,6 +1088,69 @@ pg_table_block_checksums(PG_FUNCTION_ARGS)
     rel = diff_open_table(PG_GETARG_OID(0), false);
     snapshot = pg_integrity_checksums_get_snapshot();
     nblocks = RelationGetNumberOfBlocks(rel);
+
+    /*
+     * In parallel, a block range is a bucket chosen by block number: each
+     * participant sums its rows per range, whatever chunks of blocks it
+     * claims.  One accumulator per range, so not for very many ranges.
+     */
+    nranges = ((uint64) nblocks + (uint64) per_range - 1) / (uint64) per_range;
+    if (nranges > 0 && nranges <= DIFF_MAX_BUCKETS)
+        workers = diff_bucket_workers(rel, nblocks);
+    if (workers > 0)
+    {
+        ChecksumDiffParallelScan scan;
+        ChecksumLogicalAccum *acc32 = NULL;
+        ChecksumLogicalAccum64 *acc64 = NULL;
+        uint32      r;
+
+        if (checksum_algo_is32(state.algo))
+            acc32 = palloc0(sizeof(ChecksumLogicalAccum) * nranges);
+        else
+            acc64 = palloc0(sizeof(ChecksumLogicalAccum64) * nranges);
+
+        memset(&scan, 0, sizeof(scan));
+        scan.reloid = RelationGetRelid(rel);
+        scan.nblocks = nblocks;
+        scan.workers = workers;
+        scan.algo = state.algo;
+        scan.nbuckets = (uint32) nranges;
+        scan.blocks_per_range = (uint32) per_range;
+        scan.acc32 = acc32;
+        scan.acc64 = acc64;
+        pg_integrity_checksums_parallel_scan_diff(&scan, snapshot);
+
+        for (r = 0; r < nranges; r++)
+        {
+            Datum       values[4];
+            bool        nulls[4] = {false, false, false, false};
+            uint64      checksum;
+            uint64      count;
+
+            if (acc32 != NULL)
+            {
+                checksum = logical_accum_finalize(&acc32[r]);
+                count = acc32[r].count;
+            }
+            else
+            {
+                checksum = logical_accum_finalize64(&acc64[r]);
+                count = acc64[r].count;
+            }
+
+            values[0] = Int64GetDatum((int64) r * per_range);
+            values[1] = Int64GetDatum((int64) (r + 1) * per_range);
+            values[2] = Int64GetDatum((int64) count);
+            values[3] = PointerGetDatum(checksum_bytea(checksum,
+                                                       checksum_algo_len(state.algo)));
+            tuplestore_putvalues(store, resultdesc, values, nulls);
+            pfree(DatumGetPointer(values[3]));
+        }
+
+        relation_close(rel, AccessShareLock);
+        return (Datum) 0;
+    }
+
     bstrategy = GetAccessStrategy(BAS_BULKREAD);
     logical_row_hasher_init(&state.hasher, RelationGetDescr(rel), NULL);
 

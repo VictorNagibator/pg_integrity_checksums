@@ -10,6 +10,7 @@
 #include "access/genam.h"
 #include "access/heapam.h"
 #include "access/parallel.h"
+#include "access/xlog.h"
 #include "catalog/index.h"
 #include "catalog/namespace.h"
 #include "catalog/pg_namespace.h"
@@ -31,6 +32,7 @@
 #include "checksum_parallel.h"
 #include "checksum_relation.h"
 #include "checksum_database.h"
+#include "checksum_progress.h"
 
 /*-------------------------------------------------------------------------
  * DATABASE LEVEL FUNCTIONS (Physical and Logical)
@@ -83,8 +85,9 @@ relation_name_cmp(const void *a, const void *b)
  * compute_database_checksum_internal - Core database checksum calculation
  *
  * Computes a checksum for the entire database by aggregating checksums
- * of all relations. This is a resource-intensive operation that should
- * be run by superusers only.
+ * of all relations.  EXECUTE on the SQL functions is revoked from PUBLIC; a
+ * role that was granted it also needs SELECT on every relation it scans,
+ * which compute_database_item() checks (superusers read everything).
  *
  * Features:
  * 1. Uses a consistent snapshot for data consistency
@@ -97,6 +100,7 @@ relation_name_cmp(const void *a, const void *b)
 static uint64
 compute_database_checksum_internal(bool physical, bool include_system,
                                   bool include_toast, bool include_indexes,
+                                  bool include_sequences,
                                   ChecksumAlgo algo, const Oid *filter,
                                   int nfilter, DatabaseRelations *out)
 {
@@ -115,6 +119,7 @@ compute_database_checksum_internal(bool physical, bool include_system,
     int         workers;
     uint32      nserial = 0;
     Oid         infoschema_nsp;
+    bool        progress_started;
 
     /* Use a consistent snapshot */
     snapshot = pg_integrity_checksums_get_snapshot();
@@ -185,11 +190,24 @@ compute_database_checksum_internal(bool physical, bool include_system,
                   (OidIsValid(infoschema_nsp) && relnamespace == infoschema_nsp)))
             continue;
 
-        /* Skip non-table/index relations */
-        if (relkind != RELKIND_RELATION &&
-            relkind != RELKIND_INDEX &&
-            relkind != RELKIND_MATVIEW &&
-            relkind != RELKIND_TOASTVALUE)
+        /*
+         * Sequences have a logical checksum only (their definition and
+         * state).  An unlogged sequence has no state on a standby: it is
+         * left out there, like setval() cannot read it either.
+         */
+        if (relkind == RELKIND_SEQUENCE)
+        {
+            if (physical || !include_sequences)
+                continue;
+            if (classForm->relpersistence == RELPERSISTENCE_UNLOGGED &&
+                RecoveryInProgress())
+                continue;
+        }
+        /* Skip other non-table/index relations */
+        else if (relkind != RELKIND_RELATION &&
+                 relkind != RELKIND_INDEX &&
+                 relkind != RELKIND_MATVIEW &&
+                 relkind != RELKIND_TOASTVALUE)
             continue;
 
         if (!include_indexes && relkind == RELKIND_INDEX)
@@ -248,6 +266,8 @@ compute_database_checksum_internal(bool physical, bool include_system,
             qsort(out->names, nitems, sizeof(DatabaseRelationName),
                   relation_name_cmp);
     }
+
+    progress_started = checksum_progress_begin_database(nitems);
 
     /* Indexes that a parallel scan must leave to the leader; see below. */
     serial_items = (ChecksumRelationItem *)
@@ -332,6 +352,8 @@ compute_database_checksum_internal(bool physical, bool include_system,
      * The per-relation functions report every skipped relation in their
      * result, so the summary warning is only for the aggregate functions.
      */
+    checksum_progress_end_database(progress_started);
+
     if (skipped > 0 && out == NULL)
         ereport(WARNING,
                 (errmsg("database checksum skipped %u relation(s)", skipped),
@@ -350,7 +372,8 @@ compute_database_checksum_internal(bool physical, bool include_system,
  * pg_database_physical_checksum - SQL function for physical database checksums
  *
  * Public interface for computing physical database checksums.
- * Requires superuser privileges for security.
+ * Requires EXECUTE and SELECT on every relation scanned; see
+ * compute_database_checksum_internal().
  *
  * Parameters:
  *   include_system: Include system catalogs (pg_catalog and
@@ -372,15 +395,9 @@ pg_database_physical_checksum(PG_FUNCTION_ARGS)
     if (PG_NARGS() >= 2)
         include_toast = PG_GETARG_BOOL(1);
 
-    /* Security check: only superusers can checksum the entire database */
-    if (!superuser())
-        ereport(ERROR,
-                (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
-                 errmsg("must be superuser to compute database checksum")));
-
     /* Compute physical database checksum */
     db_checksum = compute_database_checksum_internal(true, include_system,
-                                                     include_toast, true,
+                                                     include_toast, true, false,
                                                      CHECKSUM_ALGO_FNV32, NULL, 0,
                                                      NULL);
 
@@ -391,7 +408,8 @@ pg_database_physical_checksum(PG_FUNCTION_ARGS)
  * pg_database_logical_checksum - SQL function for logical database checksums
  *
  * Public interface for computing logical database checksums.
- * Requires superuser privileges.  There is no primary-key requirement.
+ * Requires EXECUTE and SELECT on every relation scanned.  There is no
+ * primary-key requirement.
  */
 PG_FUNCTION_INFO_V1(pg_database_logical_checksum);
 
@@ -400,23 +418,25 @@ pg_database_logical_checksum(PG_FUNCTION_ARGS)
 {
     bool        include_system = false;
     bool        include_indexes = true;
+    bool        include_sequences = false;
     uint64      db_checksum;
 
-    /* Parse optional parameters */
+    /*
+     * Parse optional parameters.  The SQL definition before 2.10.0 has no
+     * include_sequences argument: until ALTER EXTENSION UPDATE it keeps
+     * leaving sequences out, so the values it returns do not change.
+     */
     if (PG_NARGS() >= 1)
         include_system = PG_GETARG_BOOL(0);
     if (PG_NARGS() >= 2)
         include_indexes = PG_GETARG_BOOL(1);
-
-    /* Security check: only superusers can checksum the entire database */
-    if (!superuser())
-        ereport(ERROR,
-                (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
-                 errmsg("must be superuser to compute database checksum")));
+    if (PG_NARGS() >= 3)
+        include_sequences = PG_GETARG_BOOL(2);
 
     /* Compute logical database checksum */
     db_checksum = compute_database_checksum_internal(false, include_system,
                                                      false, include_indexes,
+                                                     include_sequences,
                                                      CHECKSUM_ALGO_FNV32, NULL, 0,
                                                      NULL);
 
@@ -433,6 +453,7 @@ pg_database_logical_checksum_algo(PG_FUNCTION_ARGS)
 {
     bool        include_system = false;
     bool        include_indexes = true;
+    bool        include_sequences = false;
     ChecksumAlgo         algorithm;
     uint64      db_checksum;
 
@@ -441,14 +462,13 @@ pg_database_logical_checksum_algo(PG_FUNCTION_ARGS)
     if (PG_NARGS() >= 2)
         include_indexes = PG_GETARG_BOOL(1);
     algorithm = checksum_algorithm(PG_GETARG_TEXT_PP(2));
-
-    if (!superuser())
-        ereport(ERROR,
-                (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
-                 errmsg("must be superuser to compute database checksum")));
+    /* No such argument before 2.10.0; see pg_database_logical_checksum(). */
+    if (PG_NARGS() >= 4)
+        include_sequences = PG_GETARG_BOOL(3);
 
     db_checksum = compute_database_checksum_internal(false, include_system,
                                                      false, include_indexes,
+                                                     include_sequences,
                                                      algorithm, NULL, 0, NULL);
 
     PG_RETURN_BYTEA_P(checksum_bytea(db_checksum, checksum_algo_len(algorithm)));
@@ -473,13 +493,8 @@ pg_database_physical_checksum_algo(PG_FUNCTION_ARGS)
         include_toast = PG_GETARG_BOOL(1);
     algorithm = checksum_algorithm(PG_GETARG_TEXT_PP(2));
 
-    if (!superuser())
-        ereport(ERROR,
-                (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
-                 errmsg("must be superuser to compute database checksum")));
-
     db_checksum = compute_database_checksum_internal(true, include_system,
-                                                     include_toast, true,
+                                                     include_toast, true, false,
                                                      algorithm, NULL, 0, NULL);
 
     PG_RETURN_BYTEA_P(checksum_bytea(db_checksum, 8));
@@ -537,7 +552,8 @@ relation_checksum_width(char relkind, bool physical, ChecksumAlgo algo)
  * database_checksums_srf - common body of the per-relation functions
  *
  * Arguments: include_system, include_indexes (logical) or include_toast
- * (physical), relations regclass[] (NULL for every relation), algorithm.
+ * (physical), relations regclass[] (NULL for every relation), algorithm, and
+ * for logical scans include_sequences.
  * Returns one row per relation of the scan: the same relations, checksums
  * and snapshot as the aggregate database function with the same options.
  */
@@ -550,6 +566,7 @@ database_checksums_srf(FunctionCallInfo fcinfo, bool physical)
     MemoryContext oldcontext;
     bool        include_system;
     bool        include_flag;
+    bool        include_sequences = false;
     ChecksumAlgo algo;
     Oid        *filter = NULL;
     int         nfilter = 0;
@@ -567,7 +584,8 @@ database_checksums_srf(FunctionCallInfo fcinfo, bool physical)
                 (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
                  errmsg("materialize mode required, but it is not allowed in this context")));
 
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(3))
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(3) ||
+        (PG_NARGS() >= 5 && PG_ARGISNULL(4)))
         ereport(ERROR,
                 (errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED),
                  errmsg("only the relations argument can be NULL")));
@@ -575,11 +593,9 @@ database_checksums_srf(FunctionCallInfo fcinfo, bool physical)
     include_system = PG_GETARG_BOOL(0);
     include_flag = PG_GETARG_BOOL(1);
     algo = checksum_algorithm(PG_GETARG_TEXT_PP(3));
-
-    if (!superuser())
-        ereport(ERROR,
-                (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
-                 errmsg("must be superuser to compute database checksum")));
+    /* Logical only, and no such argument before 2.10.0. */
+    if (!physical && PG_NARGS() >= 5)
+        include_sequences = PG_GETARG_BOOL(4);
 
     if (!PG_ARGISNULL(2))
     {
@@ -617,6 +633,7 @@ database_checksums_srf(FunctionCallInfo fcinfo, bool physical)
     (void) compute_database_checksum_internal(physical, include_system,
                                               physical ? include_flag : false,
                                               physical ? true : include_flag,
+                                              include_sequences,
                                               algo, filter, nfilter, &rels);
 
     /* Rows in name order; relations dropped during the scan are left out. */

@@ -123,10 +123,10 @@ type tableName struct {
 }
 
 // Run compares every table in scope.  Each side is read in the snapshot of
-// its CompareSide; an error in one table is reported in that table and the
+// its Side; an error in one table is reported in that table and the
 // others are still compared.  An error is returned only when the tables
 // cannot be listed or a key names an unknown table.
-func Run(ctx context.Context, source, target *pgdb.CompareSide, opts Options) (Report, error) {
+func Run(ctx context.Context, source, target *pgdb.Side, opts Options) (Report, error) {
 	var report Report
 	warn := func(format string, args ...any) {
 		msg := fmt.Sprintf(format, args...)
@@ -145,12 +145,12 @@ func Run(ctx context.Context, source, target *pgdb.CompareSide, opts Options) (R
 		return Report{}, fmt.Errorf("target: %w", err)
 	}
 	if opts.Match != nil {
-		keep := func(t pgdb.CompareTable) bool { return !opts.Match(t.Schema, t.Name) }
+		keep := func(t pgdb.SideTable) bool { return !opts.Match(t.Schema, t.Name) }
 		sourceTables = slices.DeleteFunc(sourceTables, keep)
 		targetTables = slices.DeleteFunc(targetTables, keep)
 	}
 	for name := range opts.Keys {
-		if !slices.ContainsFunc(sourceTables, func(t pgdb.CompareTable) bool {
+		if !slices.ContainsFunc(sourceTables, func(t pgdb.SideTable) bool {
 			return t.Schema+"."+t.Name == name
 		}) {
 			return Report{}, &UnknownKeyTableError{Table: name}
@@ -164,7 +164,7 @@ func Run(ctx context.Context, source, target *pgdb.CompareSide, opts Options) (R
 			source.ExtensionVersion, target.ExtensionVersion)
 	}
 
-	targetByName := make(map[tableName]pgdb.CompareTable, len(targetTables))
+	targetByName := make(map[tableName]pgdb.SideTable, len(targetTables))
 	for _, t := range targetTables {
 		targetByName[tableName{t.Schema, t.Name}] = t
 	}
@@ -198,7 +198,7 @@ func Run(ctx context.Context, source, target *pgdb.CompareSide, opts Options) (R
 }
 
 // compareOne compares one table present on both sides.
-func compareOne(ctx context.Context, source, target *pgdb.CompareSide, s, t pgdb.CompareTable,
+func compareOne(ctx context.Context, source, target *pgdb.Side, s, t pgdb.SideTable,
 	key []string, explicitKey bool, buckets int, maxRows int64, warn func(string, ...any)) Table {
 	res := Table{Schema: s.Schema, Name: s.Name}
 	if !slices.Equal(s.Columns, t.Columns) {
@@ -272,7 +272,7 @@ func compareOne(ctx context.Context, source, target *pgdb.CompareSide, s, t pgdb
 // resolveKey returns the row key of a table: the explicit key, or else the
 // source primary key (the whole row when there is none).  Both sides must use
 // the same key, or the key hashes do not match.
-func resolveKey(s, t pgdb.CompareTable, key []string, explicit bool, warn func(string, ...any)) []string {
+func resolveKey(s, t pgdb.SideTable, key []string, explicit bool, warn func(string, ...any)) []string {
 	if explicit {
 		return key
 	}
@@ -306,8 +306,8 @@ type TableOptions struct {
 
 // lookup finds a table on both sides.  A table on one side only is reported
 // through status; ErrTableNotFound when it is on neither.
-func lookup(ctx context.Context, source, target *pgdb.CompareSide, scope baseline.Scope,
-	schema, name string) (s, t pgdb.CompareTable, status string, err error) {
+func lookup(ctx context.Context, source, target *pgdb.Side, scope baseline.Scope,
+	schema, name string) (s, t pgdb.SideTable, status string, err error) {
 	s, sok, err := source.Table(ctx, scope, schema, name)
 	if err != nil {
 		return s, t, "", fmt.Errorf("source: %w", err)
@@ -329,7 +329,7 @@ func lookup(ctx context.Context, source, target *pgdb.CompareSide, scope baselin
 
 // DiffTable compares one table, named exactly, like Run compares each table.
 // The warnings are those Run would report for it.
-func DiffTable(ctx context.Context, source, target *pgdb.CompareSide, schema, name string,
+func DiffTable(ctx context.Context, source, target *pgdb.Side, schema, name string,
 	opts TableOptions) (Table, []string, error) {
 	s, t, status, err := lookup(ctx, source, target, opts.Scope, schema, name)
 	if err != nil {
@@ -367,7 +367,7 @@ const recheckBuckets = tablediff.MaxBuckets
 // diff from one that really differs.  The result holds one row per key hash
 // that is equal or absent now, and one per differing row otherwise, in the
 // order of keyHashes.
-func Recheck(ctx context.Context, source, target *pgdb.CompareSide, schema, name string,
+func Recheck(ctx context.Context, source, target *pgdb.Side, schema, name string,
 	opts TableOptions, keyHashes []string) ([]RecheckRow, []string, error) {
 	s, t, status, err := lookup(ctx, source, target, opts.Scope, schema, name)
 	if err != nil {

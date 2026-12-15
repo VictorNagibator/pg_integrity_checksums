@@ -28,7 +28,7 @@ type Config struct {
 	TargetDSN string
 	Connect   pgdb.ConnectOptions
 	// Side sets the workers and statement timeout of each transaction.
-	Side pgdb.CompareOptions
+	Side pgdb.SideOptions
 	// Scope limits the tables the tools can see.
 	Scope baseline.Scope
 	// ShowKeys lists schema.table patterns whose key values the tools may
@@ -120,7 +120,7 @@ func (s *Server) Close() error {
 
 // session is one tool call: a read-only snapshot on each side.
 type session struct {
-	source, target *pgdb.CompareSide
+	source, target *pgdb.Side
 	warnings       []string
 }
 
@@ -155,11 +155,11 @@ func (s *Server) begin(ctx context.Context) (*session, error) {
 	if err := s.connect(ctx); err != nil {
 		return nil, err
 	}
-	source, err := pgdb.BeginCompare(ctx, s.source, s.cfg.Side)
+	source, err := pgdb.OpenSide(ctx, s.source, s.cfg.Side)
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
-	target, err := pgdb.BeginCompare(ctx, s.target, s.cfg.Side)
+	target, err := pgdb.OpenSide(ctx, s.target, s.cfg.Side)
 	if err != nil {
 		source.Close()
 		return nil, fmt.Errorf("target: %w", err)

@@ -25,6 +25,12 @@ $primary->safe_psql('postgres',
     "INSERT INTO standby_items SELECT g, 'payload_' || g FROM generate_series(1, 200) g;");
 $primary->safe_psql('postgres',
     'CREATE INDEX standby_items_payload_idx ON standby_items (payload);');
+# An unlogged sequence has no state on a standby (unlogged sequences exist
+# since PostgreSQL 15).
+my $has_unlogged_seq =
+  $primary->safe_psql('postgres', 'SHOW server_version_num') >= 150000;
+$primary->safe_psql('postgres', 'CREATE UNLOGGED SEQUENCE standby_unlogged_seq;')
+  if $has_unlogged_seq;
 
 my $backup_name = 'standby_backup';
 $primary->backup($backup_name);
@@ -50,6 +56,22 @@ my $standby_checksums = $standby->safe_psql('postgres', $checksum_sql);
 
 is($standby_checksums, $primary_checksums,
     'logical table, index and database checksums match on standby');
+
+# With include_sequences the standby leaves the unlogged sequence out instead
+# of failing in strict mode (the default).
+my $standby_seq = $standby->safe_psql('postgres', q{
+    SELECT count(*) FILTER (WHERE relkind = 'S') || ':' ||
+           count(*) FILTER (WHERE status <> 'ok')
+      FROM pg_database_logical_checksums(include_sequences => true)
+});
+is($standby_seq, '0:0',
+    'unlogged sequences are left out of database checksums on a standby');
+my $primary_seq = $primary->safe_psql('postgres', q{
+    SELECT count(*) FROM pg_database_logical_checksums(include_sequences => true)
+     WHERE relkind = 'S' AND status = 'ok'
+});
+is($primary_seq, $has_unlogged_seq ? '1' : '0',
+    'the primary includes the unlogged sequence');
 
 # Rows live at the same TIDs on a physical standby, so block range checksums
 # are comparable; leave dead tuples behind so visibility matters.

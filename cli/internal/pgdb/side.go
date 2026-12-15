@@ -18,15 +18,15 @@ import (
 // accidental collisions between key hashes and row checksums negligible.
 const compareHash = baseline.HashFNV64
 
-// CompareOptions configures one side of a compare.
-type CompareOptions struct {
+// SideOptions configures one side of a compare.
+type SideOptions struct {
 	Workers int
 	Timeout time.Duration
 }
 
-// CompareSide is one database of a compare: a repeatable-read, read-only
+// Side is one database of a compare: a repeatable-read, read-only
 // transaction, so every table of that side is read from the same snapshot.
-type CompareSide struct {
+type Side struct {
 	tx               *sql.Tx
 	extSchema        string
 	Database         string
@@ -34,8 +34,8 @@ type CompareSide struct {
 	PostgresVersion  int
 }
 
-// CompareTable is a table found by CompareSide.Tables.
-type CompareTable struct {
+// SideTable is a table found by Side.Tables.
+type SideTable struct {
 	Candidate
 	// Columns lists the live columns as "name type" in column order; logical
 	// row checksums depend on it, so two tables are only compared row by row
@@ -48,9 +48,9 @@ type CompareTable struct {
 	EstimatedRows int64
 }
 
-// BeginCompare starts the snapshot transaction of one side and checks that
+// OpenSide starts the snapshot transaction of one side and checks that
 // its extension has the bucket functions (2.8.0 or later).
-func BeginCompare(ctx context.Context, db *sql.DB, opts CompareOptions) (*CompareSide, error) {
+func OpenSide(ctx context.Context, db *sql.DB, opts SideOptions) (*Side, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{
 		Isolation: sql.LevelRepeatableRead,
 		ReadOnly:  true,
@@ -84,7 +84,7 @@ func BeginCompare(ctx context.Context, db *sql.DB, opts CompareOptions) (*Compar
 		}
 	}
 
-	side := &CompareSide{tx: tx}
+	side := &Side{tx: tx}
 	side.ExtensionVersion, side.PostgresVersion, side.Database, err = metadata(ctx, tx)
 	if err != nil {
 		return nil, err
@@ -109,14 +109,14 @@ func BeginCompare(ctx context.Context, db *sql.DB, opts CompareOptions) (*Compar
 }
 
 // Close ends the snapshot transaction.
-func (s *CompareSide) Close() error {
+func (s *Side) Close() error {
 	return s.tx.Rollback()
 }
 
 // Tables lists the tables in scope (ordinary and partitioned tables and
 // materialized views; partitions are covered by their parent), sorted by
 // schema and name.
-func (s *CompareSide) Tables(ctx context.Context, scope baseline.Scope) ([]CompareTable, error) {
+func (s *Side) Tables(ctx context.Context, scope baseline.Scope) ([]SideTable, error) {
 	scope.IncludeIndexes = false
 	scope.IncludeSequences = false
 	candidates, err := Discover(ctx, s.tx, scope)
@@ -132,7 +132,7 @@ func (s *CompareSide) Tables(ctx context.Context, scope baseline.Scope) ([]Compa
 	if err != nil {
 		return nil, err
 	}
-	out := make([]CompareTable, 0, len(candidates))
+	out := make([]SideTable, 0, len(candidates))
 	for _, c := range candidates {
 		if c.Kind != baseline.ObjectTable {
 			continue
@@ -151,12 +151,12 @@ func (s *CompareSide) Tables(ctx context.Context, scope baseline.Scope) ([]Compa
 
 // Table looks up one table of the scope by schema and name, compared
 // exactly (not as a pattern).  ok is false when the scope has no such table.
-func (s *CompareSide) Table(ctx context.Context, scope baseline.Scope, schema, name string) (t CompareTable, ok bool, err error) {
+func (s *Side) Table(ctx context.Context, scope baseline.Scope, schema, name string) (t SideTable, ok bool, err error) {
 	scope.IncludeIndexes = false
 	scope.IncludeSequences = false
 	candidates, err := Discover(ctx, s.tx, scope)
 	if err != nil {
-		return CompareTable{}, false, err
+		return SideTable{}, false, err
 	}
 	for _, c := range candidates {
 		if c.Kind != baseline.ObjectTable || c.Schema != schema || c.Name != name {
@@ -164,24 +164,24 @@ func (s *CompareSide) Table(ctx context.Context, scope baseline.Scope, schema, n
 		}
 		restoreSettings, err := pinSchemaHashSettings(ctx, s.tx)
 		if err != nil {
-			return CompareTable{}, false, err
+			return SideTable{}, false, err
 		}
 		if t, err = s.describe(ctx, c); err != nil {
-			return CompareTable{}, false, err
+			return SideTable{}, false, err
 		}
 		if err := restoreSettings(); err != nil {
-			return CompareTable{}, false, err
+			return SideTable{}, false, err
 		}
 		return t, true, nil
 	}
-	return CompareTable{}, false, nil
+	return SideTable{}, false, nil
 }
 
 // describe reads the columns, primary key and row estimate of a table.  The
 // caller pins the settings that format_type() depends on.
-func (s *CompareSide) describe(ctx context.Context, c Candidate) (CompareTable, error) {
+func (s *Side) describe(ctx context.Context, c Candidate) (SideTable, error) {
 	var err error
-	t := CompareTable{Candidate: c}
+	t := SideTable{Candidate: c}
 	if t.Columns, err = s.columns(ctx, c.OID); err != nil {
 		return t, fmt.Errorf("read columns of %s.%s: %w", c.Schema, c.Name, err)
 	}
@@ -194,7 +194,7 @@ func (s *CompareSide) describe(ctx context.Context, c Candidate) (CompareTable, 
 	return t, nil
 }
 
-func (s *CompareSide) columns(ctx context.Context, oid int64) ([]string, error) {
+func (s *Side) columns(ctx context.Context, oid int64) ([]string, error) {
 	rows, err := s.tx.QueryContext(ctx,
 		"SELECT quote_ident(attname) || ' ' || format_type(atttypid, atttypmod) "+
 			"FROM pg_attribute WHERE attrelid = $1::oid AND attnum > 0 AND NOT attisdropped "+
@@ -214,7 +214,7 @@ func (s *CompareSide) columns(ctx context.Context, oid int64) ([]string, error) 
 	return out, rows.Err()
 }
 
-func (s *CompareSide) primaryKey(ctx context.Context, oid int64) ([]string, error) {
+func (s *Side) primaryKey(ctx context.Context, oid int64) ([]string, error) {
 	rows, err := s.tx.QueryContext(ctx,
 		"SELECT a.attname FROM pg_index i "+
 			"CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) "+
@@ -236,7 +236,7 @@ func (s *CompareSide) primaryKey(ctx context.Context, oid int64) ([]string, erro
 	return out, rows.Err()
 }
 
-func (s *CompareSide) estimatedRows(ctx context.Context, oid int64) (int64, error) {
+func (s *Side) estimatedRows(ctx context.Context, oid int64) (int64, error) {
 	// pg_partition_tree() returns no rows for a table that is not
 	// partitioned, so the table itself is added; a partitioned table has
 	// no rows of its own and is filtered out by relkind.
@@ -259,7 +259,7 @@ func (s *CompareSide) estimatedRows(ctx context.Context, oid int64) (int64, erro
 
 // Guard runs fn in a savepoint, so an error in one table (missing privilege,
 // row-level security, ...) does not abort the snapshot transaction.
-func (s *CompareSide) Guard(ctx context.Context, fn func() error) error {
+func (s *Side) Guard(ctx context.Context, fn func() error) error {
 	if _, err := s.tx.ExecContext(ctx, "SAVEPOINT pgics_compare"); err != nil {
 		return err
 	}
@@ -284,7 +284,7 @@ func keyArray(key []string) string {
 }
 
 // Buckets returns the bucket checksums of a table, in bucket order.
-func (s *CompareSide) Buckets(ctx context.Context, oid int64, buckets int, key []string) ([]tablediff.Bucket, error) {
+func (s *Side) Buckets(ctx context.Context, oid int64, buckets int, key []string) ([]tablediff.Bucket, error) {
 	rows, err := s.tx.QueryContext(ctx,
 		"SELECT bucket, row_count, encode(checksum, 'hex') FROM "+quoteIdent(s.extSchema)+
 			".pg_table_bucket_checksums($1::oid::regclass, $2, $3::text[], $4) ORDER BY bucket",
@@ -306,7 +306,7 @@ func (s *CompareSide) Buckets(ctx context.Context, oid int64, buckets int, key [
 
 // Rows returns the key, key hash and row checksum of the rows of a table in
 // the given buckets.
-func (s *CompareSide) Rows(ctx context.Context, oid int64, buckets int, only []int, key []string) ([]tablediff.Row, error) {
+func (s *Side) Rows(ctx context.Context, oid int64, buckets int, only []int, key []string) ([]tablediff.Row, error) {
 	sorted := append([]int(nil), only...)
 	sort.Ints(sorted)
 	parts := make([]string, len(sorted))

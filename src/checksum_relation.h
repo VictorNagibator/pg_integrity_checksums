@@ -80,6 +80,13 @@ extern uint64 pg_table_logical_checksum_calc(Oid reloid,
                                              ChecksumAlgo algo,
                                              bool *is_null);
 
+/*
+ * Logical checksum of a sequence (checksum_sequence.c).  Sets *is_null for an
+ * unlogged sequence on a standby, which has no state to read.
+ */
+extern uint64 pg_sequence_logical_checksum_calc(Oid seqoid, ChecksumAlgo algo,
+                                                bool *is_null);
+
 /* Partition helpers shared by table and index checksums. */
 extern List *pg_integrity_checksums_leaf_indexes(Oid indexoid);
 extern Oid pg_integrity_checksums_lock_index_table(Oid indexoid);

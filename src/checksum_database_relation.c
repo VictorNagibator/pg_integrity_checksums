@@ -32,6 +32,7 @@
 #include "checksum_relation.h"
 #include "checksum_database.h"
 #include "checksum_validation.h"
+#include "checksum_progress.h"
 
 /*-------------------------------------------------------------------------
  * Database enumeration and aggregation
@@ -621,6 +622,8 @@ compute_database_items(ChecksumRelationItem *items, uint32 start, uint32 end,
         else
             compute_database_relation(&items[i], physical, algo, acc,
                                       logical_acc, logical_acc64, skipped);
+
+        checksum_progress_relations_finished(items[i].group_size);
 
         CHECK_FOR_INTERRUPTS();
     }

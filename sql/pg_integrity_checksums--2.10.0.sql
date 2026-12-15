@@ -498,3 +498,31 @@ COMMENT ON FUNCTION pg_table_block_checksums(regclass, integer, text) IS
  [start_block, end_block). Block numbers are only comparable between a primary
  and its physical standbys. Not available for partitioned tables; call it for
  each partition.';
+
+/*-----------------------------------------------------------
+ * PROGRESS
+ *-----------------------------------------------------------
+ */
+
+-- Checksum scans running now, one row per backend, like pg_stat_progress_*
+CREATE FUNCTION pg_integrity_checksums_progress(
+    OUT pid integer,
+    OUT datid oid,
+    OUT datname name,
+    OUT scan text,
+    OUT relid oid,
+    OUT blocks_total bigint,
+    OUT blocks_done bigint,
+    OUT relations_total bigint,
+    OUT relations_done bigint)
+RETURNS SETOF record
+AS 'MODULE_PATHNAME', 'pg_integrity_checksums_progress'
+LANGUAGE C STRICT;
+
+COMMENT ON FUNCTION pg_integrity_checksums_progress() IS
+'Checksum scans running now, one row per backend. scan is relation or
+ database; relid is the relation being read, blocks_total and blocks_done its
+ blocks (claimed by all participants of a parallel scan); relations_total and
+ relations_done count the relations of a database scan. Other roles''s scans
+ show pid and database only, unless the caller has the privileges of that
+ role or of pg_read_all_stats.';

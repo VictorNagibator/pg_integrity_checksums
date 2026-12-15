@@ -55,6 +55,9 @@ These notes cover what to check when upgrading.
 
 ### 2.10 (unreleased)
 
+- **Progress of long scans.**  `pg_integrity_checksums_progress()` shows the
+  relation, blocks and relations of the checksum scans running now (see
+  [Progress of Running Scans](functions.md#progress-of-running-scans)).
 - **NULL in 64-bit logical checksums.**  With `fnv64` and `xxh3` a NULL was
   hashed as `0x00000000FFFFFFFF`, the 32-bit marker zero-extended, while
   non-NULL values are only kept away from the 64-bit marker

@@ -18,8 +18,9 @@ New to the extension? Read [Getting started](getting-started.md) and
 | Index logical | `pg_index_logical_checksum(regclass, text)` | `pg_index_logical_checksum(regclass)` |
 | Sequence logical | `pg_sequence_logical_checksum(regclass, text)` | `pg_sequence_logical_checksum(regclass)` |
 | Database physical | `pg_database_physical_checksum(boolean, boolean, text)` | `pg_database_physical_checksum(boolean, boolean)` |
-| Database logical | `pg_database_logical_checksum(boolean, boolean, text)` | `pg_database_logical_checksum(boolean, boolean)` |
-| Database, per relation | `pg_database_physical_checksums(boolean, boolean, regclass[], text)` / `pg_database_logical_checksums(boolean, boolean, regclass[], text)` | same functions (`algorithm` defaults to `fnv32`) |
+| Database logical | `pg_database_logical_checksum(boolean, boolean, text, boolean)` | `pg_database_logical_checksum(boolean, boolean, boolean)` |
+| Database, per relation | `pg_database_physical_checksums(boolean, boolean, regclass[], text)` / `pg_database_logical_checksums(boolean, boolean, regclass[], text, boolean)` | same functions (`algorithm` defaults to `fnv32`) |
+| Progress of running scans | — | `pg_integrity_checksums_progress()` |
 | Data/text | `pg_data_checksum(bytea, bigint, text)` / `pg_text_checksum(text, bigint, text)` | `pg_data_checksum(bytea, integer)` / `pg_text_checksum(text, integer)` |
 | Key buckets (logical) | `pg_table_bucket_checksums(regclass, integer, text[], text)` | — |
 | Rows of buckets (logical) | `pg_table_row_checksums(regclass, integer, integer[], text[], text)` | — |
@@ -503,6 +504,42 @@ FROM pg_database_logical_checksums() AS n
 FULL JOIN checksums_before AS b USING (relid)
 WHERE n.checksum IS DISTINCT FROM b.checksum;
 ```
+
+### Progress of Running Scans
+
+**`pg_integrity_checksums_progress()`** (since 2.10) returns one row for
+every backend that is running a checksum scan, as the `pg_stat_progress_*`
+views do for PostgreSQL's own commands:
+
+| Column | Type | Content |
+|---|---|---|
+| `pid` | `integer` | The backend running the scan |
+| `datid`, `datname` | `oid`, `name` | Its database |
+| `scan` | `text` | `relation` (a table, index or partition scan) or `database` |
+| `relid` | `oid` | The relation being read |
+| `blocks_total`, `blocks_done` | `bigint` | Blocks of that relation (or of the requested block range); in a parallel scan, the blocks claimed by all participants |
+| `relations_total`, `relations_done` | `bigint` | For a database scan, its relations (a table and its indexes read together count as several); `NULL` otherwise |
+
+```sql
+-- How far is the nightly database checksum?
+SELECT pid, datname, relid::regclass, blocks_done, blocks_total,
+       relations_done, relations_total
+FROM pg_integrity_checksums_progress();
+```
+
+* Only the backend that runs the SQL function reports; parallel workers do
+  not appear on their own (`pg_stat_activity.leader_pid` lists them).
+* A scan that runs inside another command reporting progress, such as
+  `COPY (SELECT pg_table_logical_checksum(...)) TO ...`, does not report, to
+  leave that command's progress in `pg_stat_progress_copy` intact.
+* Logical checksums of single rows, cells and sequences are not reported:
+  they read a block or two.
+* Everyone may call it.  Scans of other roles show `pid`, `datid` and
+  `datname` only, unless the caller has the privileges of that role or of
+  `pg_read_all_stats`, as in `pg_stat_activity`.
+* The data comes from the backend status that `pg_stat_progress_*` use, under
+  a command code of the extension, so it needs no `shared_preload_libraries`.
+  `track_activities = off` turns it off, as it does those views.
 
 ### Utility Functions
 

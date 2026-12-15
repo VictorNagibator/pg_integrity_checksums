@@ -87,3 +87,31 @@ COMMENT ON FUNCTION pg_database_physical_checksums(boolean, boolean, regclass[],
 
 COMMENT ON FUNCTION pg_database_physical_checksum(boolean, boolean, text) IS
 'Generic physical database checksum. Requires EXECUTE (revoked from PUBLIC) and SELECT on every relation scanned. Returns an 8-byte digest for every algorithm (fnv32, fnv64, crc32c, xxh3).';
+
+/*-----------------------------------------------------------
+ * PROGRESS
+ *-----------------------------------------------------------
+ */
+
+-- Checksum scans running now, one row per backend, like pg_stat_progress_*
+CREATE FUNCTION pg_integrity_checksums_progress(
+    OUT pid integer,
+    OUT datid oid,
+    OUT datname name,
+    OUT scan text,
+    OUT relid oid,
+    OUT blocks_total bigint,
+    OUT blocks_done bigint,
+    OUT relations_total bigint,
+    OUT relations_done bigint)
+RETURNS SETOF record
+AS 'MODULE_PATHNAME', 'pg_integrity_checksums_progress'
+LANGUAGE C STRICT;
+
+COMMENT ON FUNCTION pg_integrity_checksums_progress() IS
+'Checksum scans running now, one row per backend. scan is relation or
+ database; relid is the relation being read, blocks_total and blocks_done its
+ blocks (claimed by all participants of a parallel scan); relations_total and
+ relations_done count the relations of a database scan. Other roles''s scans
+ show pid and database only, unless the caller has the privileges of that
+ role or of pg_read_all_stats.';

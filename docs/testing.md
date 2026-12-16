@@ -99,6 +99,26 @@ Physical checksums are storage- and architecture-dependent by design.
     retried per relation, so strict mode names it and `strict = off` skips
     only that index
 
+### Static analysis and Valgrind
+
+`clang-tidy` reads `.clang-tidy` from the repository root.  Give it the
+server headers of any PostgreSQL install (`pg_config --includedir-server`);
+`-DUSE_ASSERT_CHECKING` lets the analyzer treat `Assert()` as a fact:
+
+```bash
+for f in src/*.c; do
+    clang-tidy --quiet "$f" -- -DUSE_ASSERT_CHECKING \
+        -I"$(pg_config --includedir-server)" -Ithird_party -Isrc
+done
+```
+
+For Valgrind, build PostgreSQL with `CPPFLAGS=-DUSE_VALGRIND` (and
+`--enable-cassert`), start the postmaster under
+`valgrind --trace-children=yes --suppressions=src/tools/valgrind.supp`
+from the PostgreSQL source tree and run `make installcheck`; the steps are in
+`.github/workflows/analysis.yml`.  The whole suite takes about 15-30 minutes
+under memcheck.
+
 ## Benchmark
 
 `bench/` measures the checksum functions on a generated data set (about
@@ -138,6 +158,7 @@ push when the files it tests change.
 | CI | PRs, `main`, nightly | Regression and TAP tests on Linux x86_64 and arm64, macOS arm64, Windows x64 (MinGW), FreeBSD amd64 and arm64 |
 | Quality | PRs, `main`, nightly | Coverage (regression tests, uploaded to Codecov) and an ASAN/UBSAN build running every regression test except `parallel` |
 | CodeQL | every PR and `main` push, weekly | Static analysis of the C and Go sources |
+| C analysis | PRs, `main`, nightly | `clang-tidy` (`.clang-tidy`) against PostgreSQL 12 and 19 headers; nightly and by hand, every regression test under Valgrind memcheck on a PostgreSQL 19 built with `USE_VALGRIND` |
 | Big-endian | weekly, manual | Fixed logical baselines (arrays, ranges, multiranges, composites, enums, numeric, text) on s390x (QEMU, PostgreSQL 16) |
 | Release Metadata | PRs, `main` | Version in the control file, `META.json`, `Changes` and upgrade scripts agree |
 | Docs | PRs, `main` | `mkdocs build --strict`; deploys the site from `main` |

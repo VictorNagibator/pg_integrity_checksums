@@ -1,0 +1,26 @@
+# Spell check configuration for typos (https://github.com/crate-ci/typos),
+# run by .github/workflows/style.yml.
+
+[files]
+extend-exclude = [
+    "third_party/",
+    # pg_regress output: hex digests and psql formatting.
+    "test/expected/",
+    "cli/go.sum",
+    "requirements-docs.txt",
+    "docs/assets/",
+]
+
+[default]
+extend-ignore-re = [
+    # PostgreSQL macro verbs: MAXALIGNed, TYPEALIGNed.
+    "\\b[A-Z]+ALIGNed\\b",
+]
+
+[default.extend-words]
+# BRIN index access method.
+brin = "brin"
+
+[default.extend-identifiers]
+# regproc column in test/sql/types.sql.
+pn = "pn"

@@ -1,5 +1,15 @@
 Revision history for pg_integrity_checksums CLI
 
+Unreleased
+
+    - Security: the release binaries are built with Go 1.27.5, set by a
+      toolchain line in go.mod.  Up to 0.8.0 they were built with the
+      minimum version in go.mod, Go 1.25.0, whose standard library
+      (crypto/tls, crypto/x509, net/http, ...) has known vulnerabilities
+      fixed in later releases.  golang.org/x/sys is updated to v0.44.0
+      (a Windows-only vulnerability).  The container image was already
+      built with Go 1.27.  CI now runs govulncheck, weekly as well.
+
 0.8.0   2026-12-07
 
     - Feature: compare accepts --config and --profile: source and target,

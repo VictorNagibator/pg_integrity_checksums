@@ -206,7 +206,7 @@ func maskDSN(value string) string {
 			return u.String()
 		}
 	}
-	re := regexp.MustCompile("(?i)(password\\s*=\\s*)\\S+")
+	re := regexp.MustCompile(`(?i)(password\s*=\s*)\S+`)
 	return re.ReplaceAllString(value, "${1}***")
 }
 

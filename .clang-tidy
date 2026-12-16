@@ -1,0 +1,29 @@
+# clang-tidy configuration, run by .github/workflows/analysis.yml against an
+# assert-enabled PostgreSQL build (Assert() tells the analyzer what holds).
+#
+# Disabled checks fire on PostgreSQL idioms rather than on bugs:
+# - implicit-widening-of-multiplication-result: ALLOCSET_*_SIZES and
+#   bounded index arithmetic;
+# - multi-level-implicit-pointer-conversion: palloc() into char **;
+# - EnumCastOutOfRange: the custom progress command (PROGRESS_COMMAND_*);
+# - switch-missing-default-case, branch-clone, easily-swappable-parameters,
+#   narrowing-conversions, reserved-identifier, assignment-in-if-condition,
+#   macro-parentheses, sizeof-expression: style, or PostgreSQL macros.
+Checks: >
+  -*,
+  clang-analyzer-*,
+  -clang-analyzer-security.insecureAPI.*,
+  -clang-analyzer-optin.core.EnumCastOutOfRange,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -bugprone-reserved-identifier,
+  -bugprone-assignment-in-if-condition,
+  -bugprone-macro-parentheses,
+  -bugprone-sizeof-expression,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-multi-level-implicit-pointer-conversion,
+  -bugprone-switch-missing-default-case,
+  -bugprone-branch-clone
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*/src/checksum_.*\.h'

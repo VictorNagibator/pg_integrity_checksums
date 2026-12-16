@@ -1134,6 +1134,7 @@ pg_table_block_checksums(PG_FUNCTION_ARGS)
             }
             else
             {
+                Assert(acc64 != NULL);
                 checksum = logical_accum_finalize64(&acc64[r]);
                 count = acc64[r].count;
             }

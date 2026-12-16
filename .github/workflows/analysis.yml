@@ -1,0 +1,197 @@
+# C analysis beyond the compiler, ASAN/UBSAN (quality.yml) and CodeQL:
+#
+# - clang-tidy (clang static analyzer and bugprone checks, .clang-tidy) on
+#   pull requests that touch the C sources, against the oldest and newest
+#   supported PostgreSQL headers, so both sides of PG_VERSION_NUM guards are
+#   analysed;
+# - Valgrind memcheck, nightly, by hand, and on a pull request labelled
+#   "valgrind": every regression test against a
+#   PostgreSQL built with USE_VALGRIND, which marks palloc'd memory so reads
+#   of uninitialized bytes (and so of nondeterministic checksum input) and
+#   of freed or out-of-chunk memory are reported, in parallel workers too.
+name: C analysis
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "src/**"
+      - "third_party/**"
+      - ".clang-tidy"
+      - ".github/workflows/analysis.yml"
+  pull_request:
+    branches: [ main ]
+    types: [ opened, synchronize, reopened, labeled ]
+    paths:
+      - "src/**"
+      - "third_party/**"
+      - ".clang-tidy"
+      - ".github/workflows/analysis.yml"
+  schedule:
+    - cron: '45 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: analysis-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  clang-tidy:
+    name: clang-tidy (PostgreSQL ${{ matrix.pg }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: [12, 19]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install clang-tidy and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-tidy build-essential bison flex
+          clang-tidy --version
+
+      # Only configure and the generated headers: clang-tidy needs the
+      # server include tree, not a server.
+      - name: Prepare PostgreSQL ${{ matrix.pg }} headers
+        run: |
+          PG_REF="$(bash .github/scripts/pg-source-ref.sh "${{ matrix.pg }}")"
+          curl -sSfL -o pg.tar.gz \
+            "https://github.com/postgres/postgres/archive/${PG_REF}.tar.gz"
+          mkdir pgsrc
+          tar -xzf pg.tar.gz -C pgsrc --strip-components=1
+          cd pgsrc
+          ./configure --without-icu --without-readline --without-zlib --without-llvm \
+            CFLAGS="$(bash ../.github/scripts/pg-cflags.sh "${{ matrix.pg }}")"
+          make -C src/backend generated-headers
+
+      # USE_ASSERT_CHECKING lets the analyzer use Assert() as a fact.
+      - name: clang-tidy
+        run: |
+          status=0
+          for f in src/*.c; do
+            clang-tidy --quiet "$f" -- \
+              -std=gnu17 -DUSE_ASSERT_CHECKING \
+              -Ipgsrc/src/include -Ithird_party -Isrc || status=1
+          done
+          exit "$status"
+
+  valgrind:
+    name: Valgrind (PostgreSQL 19)
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.pull_request.labels.*.name, 'valgrind')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    env:
+      PGHOST: /tmp
+      PGPORT: "55434"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Valgrind and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y valgrind build-essential bison flex
+          valgrind --version
+
+      - name: Build PostgreSQL 19 with USE_VALGRIND
+        run: |
+          PG_REF="$(bash .github/scripts/pg-source-ref.sh 19)"
+          curl -sSfL -o pg.tar.gz \
+            "https://github.com/postgres/postgres/archive/${PG_REF}.tar.gz"
+          mkdir pgsrc
+          tar -xzf pg.tar.gz -C pgsrc --strip-components=1
+          cd pgsrc
+          ./configure \
+            --prefix="$PWD/../pgvg" \
+            --enable-cassert \
+            --enable-debug \
+            --without-icu \
+            --without-readline \
+            --without-zlib \
+            --without-llvm \
+            CFLAGS="$(bash ../.github/scripts/pg-cflags.sh 19) -Og -g" \
+            CPPFLAGS="-DUSE_VALGRIND"
+          make -j"$(nproc)"
+          make install
+
+      - name: Build extension
+        run: |
+          make PG_CONFIG="$PWD/pgvg/bin/pg_config" CFLAGS="-Og -g -fPIC" -j"$(nproc)"
+          make PG_CONFIG="$PWD/pgvg/bin/pg_config" install
+
+      # The postmaster runs under memcheck with --trace-children, so every
+      # backend and parallel worker is checked.  Each error is wrapped in
+      # markers that the last step looks for.
+      - name: Start PostgreSQL under Valgrind
+        run: |
+          "$PWD/pgvg/bin/initdb" -D "$PWD/vgdata" -A trust --no-sync
+          cat >> "$PWD/vgdata/postgresql.conf" <<EOF
+          port = $PGPORT
+          unix_socket_directories = '$PGHOST'
+          autovacuum = off
+          EOF
+          mkdir vglogs
+          nohup valgrind \
+            --quiet \
+            --trace-children=yes \
+            --track-origins=yes \
+            --read-var-info=no \
+            --leak-check=no \
+            --num-callers=30 \
+            --suppressions="$PWD/pgsrc/src/tools/valgrind.supp" \
+            --error-markers=VALGRINDERROR-BEGIN,VALGRINDERROR-END \
+            --log-file="$PWD/vglogs/%p.log" \
+            "$PWD/pgvg/bin/postgres" -D "$PWD/vgdata" > server.log 2>&1 &
+          for _ in $(seq 120); do
+            "$PWD/pgvg/bin/pg_isready" -q && exit 0
+            sleep 2
+          done
+          cat server.log
+          exit 1
+
+      - name: Run regression tests under Valgrind
+        run: make PG_CONFIG="$PWD/pgvg/bin/pg_config" installcheck
+
+      - name: Look for Valgrind errors
+        if: always()
+        run: |
+          found=0
+          for f in vglogs/*.log; do
+            if grep -q VALGRINDERROR-BEGIN "$f"; then
+              found=1
+              echo "::group::$f"
+              cat "$f"
+              echo "::endgroup::"
+            fi
+          done
+          if [ "$found" -eq 1 ]; then
+            echo "::error::Valgrind reported errors (logs above)"
+            exit 1
+          fi
+          echo "No Valgrind errors in $(find vglogs -name '*.log' | wc -l) process logs"
+
+      - name: Show regression diff on failure
+        if: failure()
+        run: cat regression.diffs 2>/dev/null || true
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: valgrind-logs
+          path: |
+            vglogs
+            server.log
+            regression.diffs

@@ -62,10 +62,28 @@ done
 echo "All $total checks completed:"
 jq -r '.[] | "  \(.conclusion // "none" | ascii_upcase)  \(.name)"' <<<"$runs" | sort
 
-failed="$(jq -r '
+# A job GitHub cancelled because no hosted runner picked it up (this happens
+# regularly to macOS arm64 jobs) says nothing about the change: report it as a
+# warning instead of failing the gate.  Every other cancellation still fails.
+runner_starved() {
+	gh api "repos/$REPO/check-runs/$1/annotations" \
+		--jq '.[].message' 2>/dev/null |
+		grep -q 'was not acquired by Runner'
+}
+
+failed=""
+while IFS=$'\t' read -r id name conclusion url; do
+	[ -n "$id" ] || continue
+	if [ "$conclusion" = cancelled ] && runner_starved "$id"; then
+		echo "::warning::$name: no hosted runner was available, ignored ($url)"
+		continue
+	fi
+	failed+="$name: $conclusion $url"$'\n'
+done < <(jq -r '
 	.[]
 	| select((.conclusion // "") as $c | ["success", "skipped", "neutral"] | index($c) | not)
-	| "\(.name): \(.conclusion) \(.html_url)"' <<<"$runs")"
+	| [.id, .name, (.conclusion // "none"), .html_url] | @tsv' <<<"$runs")
+failed="${failed%$'\n'}"
 
 if [ -n "$failed" ]; then
 	echo

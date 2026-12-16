@@ -126,15 +126,17 @@ hand-written SQL hash on pgbench data; its results are in
 
 ## Continuous integration
 
-Workflows are in `.github/workflows`.  Pull requests run a reduced
-PostgreSQL matrix (12, 16 and 19: the oldest, a middle and the newest
-version); merges to `main` run all of 12 to 19.  A workflow only runs when the
-files it tests change.
+Workflows are in `.github/workflows`.  Pull requests and merges to `main` run
+a reduced PostgreSQL matrix (12, 16 and 19: the oldest, a middle and the newest
+version); macOS and FreeBSD arm64 (emulated, 20-30 minutes a job) run only 19
+there.  CI, Quality and CLI Integration run all of 12 to 19 on every platform
+nightly and when started by hand.  A workflow only runs on a pull request or
+push when the files it tests change.
 
 | Workflow | When | What |
 |---|---|---|
-| CI | PRs, `main` | Regression and TAP tests on Linux x86_64 and arm64, macOS arm64, Windows x64 (MinGW), FreeBSD amd64 and arm64 |
-| Quality | PRs, `main` | Coverage (regression tests, uploaded to Codecov) and an ASAN/UBSAN build running every regression test except `parallel` |
+| CI | PRs, `main`, nightly | Regression and TAP tests on Linux x86_64 and arm64, macOS arm64, Windows x64 (MinGW), FreeBSD amd64 and arm64 |
+| Quality | PRs, `main`, nightly | Coverage (regression tests, uploaded to Codecov) and an ASAN/UBSAN build running every regression test except `parallel` |
 | CodeQL | every PR and `main` push, weekly | Static analysis of the C and Go sources |
 | Big-endian | weekly, manual | Fixed logical baselines (arrays, ranges, multiranges, composites, enums, numeric, text) on s390x (QEMU, PostgreSQL 16) |
 | Release Metadata | PRs, `main` | Version in the control file, `META.json`, `Changes` and upgrade scripts agree |
@@ -143,7 +145,7 @@ files it tests change.
 | Workflow Lint | PRs, `main` | `actionlint` on the workflows |
 | Scorecard | `main`, weekly | OpenSSF Scorecard supply-chain checks, results in code scanning |
 | CLI | PRs, `main` | Go unit tests, `-race`, `go vet`, build, Codecov upload |
-| CLI Integration | PRs, `main` | CLI against a real server for each PostgreSQL version, plus the composite action |
+| CLI Integration | PRs, `main`, nightly | CLI against a real server for each PostgreSQL version, plus the composite action |
 | CLI Docker | PRs, `main` | Builds and smoke-tests the CLI image |
 | Docker images | PRs (smoke test), `v*` tags | PostgreSQL 12–19 images with the extension, pushed to GHCR on a tag |
 | Release | `v*` tags | Extension release: GitHub Release and PGXN upload |
@@ -154,6 +156,8 @@ Most workflows only run when the files they test change, so a branch ruleset
 cannot require them by name: a pull request that does not start a required
 check waits for it forever.  Require only **CI Gate**, which runs on every pull
 request, waits for the checks that did start and fails if any of them failed.
+A job that GitHub cancels because no hosted runner picked it up (it happens to
+macOS arm64 jobs) is reported as a warning and does not fail the gate.
 
 Actions are pinned to commit SHAs, the CLI image's base images to digests and
 the documentation dependencies to hashes (`requirements-docs.txt` is generated

@@ -36,7 +36,7 @@ contains do not change.  Releases not listed here kept every value.
 
 | Release | Values that change | What to do |
 |---|---|---|
-| 2.10 | Logical checksums computed with `fnv64` or `xxh3` of anything that contains a NULL (cells, rows, tables, indexes with nullable keys, databases, bucket/row/block checksums), at the top level or inside arrays, composites and ranges; CLI v2 baselines of such tables.  `fnv32` and `crc32c` values and physical checksums do not change | Re-capture v2 baselines and recompute stored 64-bit logical checksums |
+| 2.10.0 | Logical checksums computed with `fnv64` or `xxh3` of anything that contains a NULL (cells, rows, tables, indexes with nullable keys, databases, bucket/row/block checksums), at the top level or inside arrays, composites and ranges; CLI v2 baselines of such tables.  `fnv32` and `crc32c` values and physical checksums do not change | Re-capture v2 baselines and recompute stored 64-bit logical checksums |
 | 2.9.2 | Logical checksums of `xml` values in databases whose encoding is neither UTF8 nor SQL_ASCII, when computed by a session whose `client_encoding` equals the server encoding | Recompute logical checksums of `xml` columns in such databases |
 | 2.9.2 | Physical checksums of BRIN indexes, of indexes upgraded with `pg_upgrade` from PostgreSQL 10 or older, and the database physical checksums that include them: the BRIN range map and pre-11 metapages are now hashed instead of cleared as unused space | Re-capture physical baselines |
 | 2.9 | `pg_database_logical_checksum` and `pg_database_physical_checksum` with `include_system = false` (the default) in every database: `information_schema` tables are no longer included.  Table, index, sequence and per-relation checksums do not change | Recompute stored database checksums; CLI baselines are not affected (the CLI already left `information_schema` out) |
@@ -53,7 +53,7 @@ The complete history is in
 [Changes](https://github.com/VictorNagibator/pg_integrity_checksums/blob/main/Changes).
 These notes cover what to check when upgrading.
 
-### 2.10 (unreleased)
+### 2.10.0
 
 - **Parallel row and block range checksums.**  With
   `pg_integrity_checksums.workers` above zero, `pg_table_row_checksums`
@@ -85,6 +85,12 @@ These notes cover what to check when upgrading.
   `pg_database_logical_checksum(boolean, boolean, boolean)`).  A view or
   function that depends on them makes the update fail; drop it first and
   re-create it afterwards.
+
+Upgrade with:
+
+```sql
+ALTER EXTENSION pg_integrity_checksums UPDATE TO '2.10.0';
+```
 
 ### 2.9.2
 

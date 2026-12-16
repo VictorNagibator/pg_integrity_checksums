@@ -1,6 +1,6 @@
 Revision history for pg_integrity_checksums (formerly pg_checksums)
 
-Unreleased
+2.10.0  2026-12-16
 
     - Feature: pg_table_row_checksums() and pg_table_block_checksums() use
       parallel workers (pg_integrity_checksums.workers), like

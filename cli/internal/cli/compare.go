@@ -136,7 +136,7 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		IncludeSystem:  *includeSystem,
 	}
 	connect := pgdb.ConnectOptions{Timeout: *connectTimeout, ApplicationName: *applicationName}
-	sideOpts := pgdb.CompareOptions{Workers: *workers, Timeout: *timeout}
+	sideOpts := pgdb.SideOptions{Workers: *workers, Timeout: *timeout}
 
 	sourceDB, err := pgdb.OpenWithOptions(ctx, *sourceDSN, connect)
 	if err != nil {
@@ -149,12 +149,12 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	defer targetDB.Close()
 
-	source, err := pgdb.BeginCompare(ctx, sourceDB, sideOpts)
+	source, err := pgdb.OpenSide(ctx, sourceDB, sideOpts)
 	if err != nil {
 		return commandError(stderr, fmt.Errorf("source: %w", err))
 	}
 	defer source.Close()
-	target, err := pgdb.BeginCompare(ctx, targetDB, sideOpts)
+	target, err := pgdb.OpenSide(ctx, targetDB, sideOpts)
 	if err != nil {
 		return commandError(stderr, fmt.Errorf("target: %w", err))
 	}

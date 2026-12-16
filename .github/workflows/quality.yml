@@ -43,7 +43,7 @@ concurrency:
 jobs:
   coverage:
     name: Coverage (PostgreSQL ${{ matrix.pg }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -66,6 +66,8 @@ jobs:
             "https://github.com/postgres/postgres/archive/${PG_REF}.tar.gz"
           tar -xzf pg.tar.gz
           mv "postgres-${PG_REF}" "postgres-REL_${{ matrix.pg }}_STABLE"
+          CFLAGS="$(bash .github/scripts/pg-cflags.sh "${{ matrix.pg }}") -O2 -g"
+          export CFLAGS
           cd postgres-REL_${{ matrix.pg }}_STABLE
           ./configure \
             --prefix="$PWD/../pgcov" \
@@ -82,7 +84,7 @@ jobs:
           PG_CONFIG="$PWD/pgcov/bin/pg_config"
           make clean
           make PG_CONFIG="$PG_CONFIG" with_llvm=no \
-            CFLAGS="--coverage -O0 -g -fPIC" \
+            CFLAGS="$(bash .github/scripts/pg-cflags.sh "${{ matrix.pg }}") --coverage -O0 -g -fPIC" \
             LDFLAGS="--coverage" \
             -j"$(nproc)"
           make PG_CONFIG="$PG_CONFIG" install with_llvm=no
@@ -150,7 +152,7 @@ jobs:
 
   sanitizers:
     name: ASAN + UBSAN (PostgreSQL ${{ matrix.pg }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
       ASAN_OPTIONS: "detect_leaks=0:abort_on_error=1"
@@ -177,6 +179,7 @@ jobs:
             "https://github.com/postgres/postgres/archive/${PG_REF}.tar.gz"
           tar -xzf pg.tar.gz
           mv "postgres-${PG_REF}" "postgres-REL_${{ matrix.pg }}_STABLE"
+          COMPAT_CFLAGS="$(bash .github/scripts/pg-cflags.sh "${{ matrix.pg }}")"
           cd postgres-REL_${{ matrix.pg }}_STABLE
           # ASAN's fake stack makes the stack-depth check ineffective on
           # PostgreSQL 12-17.  This is a sanitizer harness workaround, not a
@@ -196,7 +199,7 @@ jobs:
             --without-readline \
             --without-zlib \
             --without-llvm \
-            CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
+            CFLAGS="$COMPAT_CFLAGS -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
             LDFLAGS="-fsanitize=address,undefined"
           make -j"$(nproc)"
           make install
@@ -205,7 +208,7 @@ jobs:
         run: |
           make clean
           make PG_CONFIG="$PWD/pgsan/bin/pg_config" with_llvm=no \
-            CFLAGS="-O1 -g -fPIC -fsanitize=address,undefined -fno-omit-frame-pointer" \
+            CFLAGS="$(bash .github/scripts/pg-cflags.sh "${{ matrix.pg }}") -O1 -g -fPIC -fsanitize=address,undefined -fno-omit-frame-pointer" \
             LDFLAGS="-fsanitize=address,undefined" \
             -j"$(nproc)"
           make PG_CONFIG="$PWD/pgsan/bin/pg_config" install with_llvm=no
@@ -264,3 +267,108 @@ jobs:
           export ASAN_OPTIONS="detect_leaks=0:abort_on_error=1"
           export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
           "$PWD/pgsan/bin/pg_ctl" -D "$PWD/.san-pgdata" -m immediate stop || true
+
+  # Assertions in PostgreSQL catch mistakes the regular builds do not (a
+  # missing TupleDescFinalize() on PostgreSQL 19, a corrupt page header passed
+  # to an assertion), and the TAP tests reach code paths the regression tests
+  # cannot: standbys, restarts, concurrent sessions, on-disk corruption.
+  cassert-tap:
+    name: Assertions + TAP (PostgreSQL ${{ matrix.pg }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      PG: ${{ matrix.pg }}
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ${{ github.event_name == 'pull_request' && fromJSON('[12,16,19]') || fromJSON('[12,13,14,15,16,17,18,19]') }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bison flex curl ca-certificates libipc-run-perl
+
+      - name: Resolve pinned PostgreSQL source
+        id: pgref
+        run: |
+          echo "ref=$(bash .github/scripts/pg-source-ref.sh "$PG")" >> "$GITHUB_OUTPUT"
+
+      - name: Restore PostgreSQL build cache
+        id: pg-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: pgassert
+          key: pg-cassert-${{ matrix.pg }}-${{ steps.pgref.outputs.ref }}-u2604-v1
+
+      - name: Fetch pinned PostgreSQL source
+        run: |
+          PG_REF="${{ steps.pgref.outputs.ref }}"
+          curl -L -o pg.tar.gz \
+            "https://github.com/postgres/postgres/archive/${PG_REF}.tar.gz"
+          tar -xzf pg.tar.gz
+          mv "postgres-${PG_REF}" "postgres-REL_${PG}_STABLE"
+          echo "TAP_PERL_DIR=$PWD/postgres-REL_${PG}_STABLE/src/test/perl" >> "$GITHUB_ENV"
+
+      - name: Build PostgreSQL ${{ matrix.pg }} with assertions if not cached
+        if: steps.pg-cache.outputs.cache-hit != 'true'
+        run: |
+          PREFIX="$PWD/pgassert"
+          CFLAGS="$(bash .github/scripts/pg-cflags.sh "$PG") -O2"
+          export CFLAGS
+          cd "postgres-REL_${PG}_STABLE"
+          ./configure \
+            --prefix="$PREFIX" \
+            --enable-cassert \
+            --enable-debug \
+            --enable-tap-tests \
+            --disable-nls \
+            --without-icu \
+            --without-readline \
+            --without-zlib \
+            --without-llvm
+          make -j"$(nproc)"
+          make install
+
+      - name: Build and install extension
+        run: |
+          PG_CONFIG="$PWD/pgassert/bin/pg_config"
+          echo "PG_CONFIG=$PG_CONFIG" >> "$GITHUB_ENV"
+          echo "PATH=$PWD/pgassert/bin:$PATH" >> "$GITHUB_ENV"
+          make PG_CONFIG="$PG_CONFIG" with_llvm=no
+          make PG_CONFIG="$PG_CONFIG" install with_llvm=no
+
+      - name: Setup test cluster
+        run: |
+          PGDATA="$RUNNER_TEMP/pgdata"
+          rm -rf "$PGDATA"
+          "$PWD/pgassert/bin/initdb" -D "$PGDATA" -U postgres -A trust --no-sync
+          "$PWD/pgassert/bin/pg_ctl" -D "$PGDATA" -l "$PGDATA/server.log" -o "-p 5433" -w start
+          echo "PGDATA=$PGDATA" >> "$GITHUB_ENV"
+
+      - name: Run regression and TAP tests
+        run: |
+          make PG_CONFIG="$PG_CONFIG" installcheck enable_tap_tests=yes PROVE=prove PROVE_FLAGS="-I $TAP_PERL_DIR"
+        env:
+          PGPORT: 5433
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+
+      - name: Show logs on failure
+        if: failure()
+        run: |
+          cat regression.diffs 2>/dev/null || true
+          cat tmp_check/log/regress_log_* 2>/dev/null || true
+          cat "$PGDATA/server.log" 2>/dev/null || true
+          # A failed assertion aborts the server; its message is in the logs.
+          grep -h "TRAP:" tmp_check/log/*.log "$PGDATA/server.log" 2>/dev/null || true
+
+      - name: Stop test cluster
+        if: always()
+        run: |
+          if [ -n "$PGDATA" ]; then
+            "$PWD/pgassert/bin/pg_ctl" -D "$PGDATA" -m immediate stop || true
+          fi

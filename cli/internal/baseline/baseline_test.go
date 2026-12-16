@@ -161,7 +161,7 @@ func TestCompareStatuses(t *testing.T) {
 		{Kind: ObjectTable, Schema: "public", Name: "changed", Status: StatusOK, Checksum: "2"},
 		{Kind: ObjectTable, Schema: "public", Name: "new", Status: StatusOK, Checksum: "3"},
 	}
-	changes, summary := Compare(oldObjects, currentObjects)
+	changes, summary := Diff(oldObjects, currentObjects)
 	if summary.OK != 1 || summary.Changed != 1 || summary.Missing != 1 || summary.New != 1 {
 		t.Fatalf("bad summary: %#v", summary)
 	}
@@ -176,7 +176,7 @@ func TestCompareStatuses(t *testing.T) {
 func TestCompareOKToSkippedIsChange(t *testing.T) {
 	old := []Object{{Kind: ObjectIndex, Schema: "public", Name: "i", Status: StatusOK, Checksum: "1"}}
 	cur := []Object{{Kind: ObjectIndex, Schema: "public", Name: "i", Status: StatusSkipped, Reason: "invalid index"}}
-	changes, summary := Compare(old, cur)
+	changes, summary := Diff(old, cur)
 	if summary.Changed != 1 || summary.Skipped != 0 || !summary.HasChanges() {
 		t.Fatalf("bad summary: %#v", summary)
 	}
@@ -185,7 +185,7 @@ func TestCompareOKToSkippedIsChange(t *testing.T) {
 	}
 	// skipped -> skipped and skipped -> ok stay skipped.
 	old[0].Status = StatusSkipped
-	if _, s2 := Compare(old, cur); s2.Skipped != 1 || s2.HasChanges() {
+	if _, s2 := Diff(old, cur); s2.Skipped != 1 || s2.HasChanges() {
 		t.Fatalf("bad summary: %#v", s2)
 	}
 }
@@ -199,7 +199,7 @@ func TestCompareSchemaChanged(t *testing.T) {
 		Kind: ObjectTable, Schema: "public", Name: "t", Status: StatusOK,
 		Checksum: "2", SchemaHash: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 	}}
-	changes, summary := Compare(oldObjects, currentObjects)
+	changes, summary := Diff(oldObjects, currentObjects)
 	if summary.SchemaChanged != 1 || summary.Changed != 0 || summary.HasChanges() != true {
 		t.Fatalf("bad schema summary: %#v", summary)
 	}
@@ -294,7 +294,7 @@ func TestCompareBaselinesSchemaHashVersions(t *testing.T) {
 	}
 
 	// Same version: a different hash is a schema change.
-	_, summary, comparable := CompareBaselines(mk(2, hashA, "1"), mk(2, hashB, "1"))
+	_, summary, comparable := DiffBaselines(mk(2, hashA, "1"), mk(2, hashB, "1"))
 	if !comparable || summary.SchemaChanged != 1 {
 		t.Fatalf("same version: comparable=%v summary=%#v", comparable, summary)
 	}
@@ -302,23 +302,23 @@ func TestCompareBaselinesSchemaHashVersions(t *testing.T) {
 	// An old baseline (absent field = version 1) against a version 2 one:
 	// the hashes are not comparable and must not be reported as a schema
 	// change, but data changes still are.
-	changes, summary, comparable := CompareBaselines(mk(0, hashA, "1"), mk(2, hashB, "1"))
+	changes, summary, comparable := DiffBaselines(mk(0, hashA, "1"), mk(2, hashB, "1"))
 	if comparable || summary.SchemaChanged != 0 || summary.OK != 1 {
 		t.Fatalf("old vs new: comparable=%v summary=%#v", comparable, summary)
 	}
 	if changes[0].Status != "ok" {
 		t.Fatalf("bad status %q", changes[0].Status)
 	}
-	_, summary, _ = CompareBaselines(mk(0, hashA, "1"), mk(2, hashB, "2"))
+	_, summary, _ = DiffBaselines(mk(0, hashA, "1"), mk(2, hashB, "2"))
 	if summary.Changed != 1 {
 		t.Fatalf("data change not reported across versions: %#v", summary)
 	}
 
-	// CompareBaselines must not modify the baselines it was given.
+	// DiffBaselines must not modify the baselines it was given.
 	old := mk(0, hashA, "1")
-	CompareBaselines(old, mk(2, hashB, "1"))
+	DiffBaselines(old, mk(2, hashB, "1"))
 	if old.Objects[0].SchemaHash != hashA {
-		t.Fatal("CompareBaselines cleared the caller's schema hash")
+		t.Fatal("DiffBaselines cleared the caller's schema hash")
 	}
 
 	if mk(0, hashA, "1").EffectiveSchemaHashVersion() != 1 {
@@ -346,7 +346,7 @@ func TestSequenceObjects(t *testing.T) {
 			cur[i].Checksum = "4"
 		}
 	}
-	changes, summary := Compare(b.Objects, cur)
+	changes, summary := Diff(b.Objects, cur)
 	if summary.Changed != 1 || summary.OK != 2 {
 		t.Fatalf("summary = %+v", summary)
 	}
@@ -424,7 +424,7 @@ func TestDottedNamesAreDistinct(t *testing.T) {
 
 	changed := []Object{objects[0], objects[1]}
 	changed[1].Checksum = "3"
-	changes, summary := Compare(objects, changed)
+	changes, summary := Diff(objects, changed)
 	if len(changes) != 2 || summary.OK != 1 || summary.Changed != 1 {
 		t.Fatalf("compare: %+v %+v", summary, changes)
 	}

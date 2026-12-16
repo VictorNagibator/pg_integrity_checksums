@@ -14,14 +14,14 @@ import (
 // compare sequences.
 
 // ServerEncoding returns the server encoding of the side.
-func (s *CompareSide) ServerEncoding(ctx context.Context) (string, error) {
+func (s *Side) ServerEncoding(ctx context.Context) (string, error) {
 	var enc string
 	err := s.tx.QueryRowContext(ctx, "SELECT pg_catalog.current_setting('server_encoding')").Scan(&enc)
 	return enc, err
 }
 
 // InRecovery reports whether the side is a standby.
-func (s *CompareSide) InRecovery(ctx context.Context) (bool, error) {
+func (s *Side) InRecovery(ctx context.Context) (bool, error) {
 	var r bool
 	err := s.tx.QueryRowContext(ctx, "SELECT pg_catalog.pg_is_in_recovery()").Scan(&r)
 	return r, err
@@ -41,7 +41,7 @@ type Subscription struct {
 
 // Subscriptions lists the subscriptions of the current database.  The
 // columns read are visible to every role (only subconninfo is not).
-func (s *CompareSide) Subscriptions(ctx context.Context) ([]Subscription, error) {
+func (s *Side) Subscriptions(ctx context.Context) ([]Subscription, error) {
 	rows, err := s.tx.QueryContext(ctx,
 		"SELECT s.oid::bigint, s.subname, s.subenabled, COALESCE(s.subslotname::text, ''), "+
 			"pg_catalog.array_to_json(s.subpublications)::text "+
@@ -113,7 +113,7 @@ type Publication struct {
 }
 
 // Publications reads the named publications; names not found are left out.
-func (s *CompareSide) Publications(ctx context.Context, names []string) ([]Publication, error) {
+func (s *Side) Publications(ctx context.Context, names []string) ([]Publication, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
@@ -165,7 +165,7 @@ func (s *CompareSide) Publications(ctx context.Context, names []string) ([]Publi
 	return out, nil
 }
 
-func (s *CompareSide) publishedTables(ctx context.Context, pubOID int64, cond string) ([]string, error) {
+func (s *Side) publishedTables(ctx context.Context, pubOID int64, cond string) ([]string, error) {
 	rows, err := s.tx.QueryContext(ctx,
 		"SELECT n.nspname || '.' || c.relname FROM pg_catalog.pg_publication_rel pr "+
 			"JOIN pg_catalog.pg_class c ON c.oid = pr.prrelid "+
@@ -188,7 +188,7 @@ func (s *CompareSide) publishedTables(ctx context.Context, pubOID int64, cond st
 
 // HasSequenceChecksums reports whether the extension has
 // pg_sequence_logical_checksum (2.9.0 and later).
-func (s *CompareSide) HasSequenceChecksums(ctx context.Context) (bool, error) {
+func (s *Side) HasSequenceChecksums(ctx context.Context) (bool, error) {
 	var ok bool
 	err := s.tx.QueryRowContext(ctx,
 		"SELECT pg_catalog.to_regprocedure(pg_catalog.quote_ident($1) || '.pg_sequence_logical_checksum(regclass,text)') IS NOT NULL",
@@ -198,7 +198,7 @@ func (s *CompareSide) HasSequenceChecksums(ctx context.Context) (bool, error) {
 
 // Sequences lists the sequences of the scope, sorted by schema and name.
 // A sequence owned by a table column follows the table filters.
-func (s *CompareSide) Sequences(ctx context.Context, scope baseline.Scope) ([]Candidate, error) {
+func (s *Side) Sequences(ctx context.Context, scope baseline.Scope) ([]Candidate, error) {
 	scope.IncludeIndexes = false
 	scope.IncludeSequences = true
 	candidates, err := Discover(ctx, s.tx, scope)
@@ -217,7 +217,7 @@ func (s *CompareSide) Sequences(ctx context.Context, scope baseline.Scope) ([]Ca
 // SequenceState returns the logical checksum of a sequence (fnv64, hex) and
 // its last value, which is unknown (not valid) when the sequence was never
 // used or the role may not read it.
-func (s *CompareSide) SequenceState(ctx context.Context, oid int64) (checksum string, lastValue sql.NullInt64, err error) {
+func (s *Side) SequenceState(ctx context.Context, oid int64) (checksum string, lastValue sql.NullInt64, err error) {
 	err = s.tx.QueryRowContext(ctx,
 		"SELECT pg_catalog.encode("+quoteIdent(s.extSchema)+".pg_sequence_logical_checksum($1::oid::regclass, $2), 'hex'), "+
 			"(SELECT q.last_value FROM pg_catalog.pg_sequences q "+

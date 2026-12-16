@@ -28,6 +28,7 @@
 #include "checksum_validation.h"
 #include "checksum_tuple.h"
 #include "checksum_parallel.h"
+#include "checksum_progress.h"
 #include "checksum_scan.h"
 
 /* Check for interrupts once per this many blocks (must be a power of two). */
@@ -114,6 +115,17 @@ checksum_block_reader_begin(ChecksumBlockReader *reader, Relation rel,
     reader->src = src;
     reader->bstrategy = bstrategy;
     reader->stream = NULL;
+    reader->nread = 0;
+
+    /*
+     * A parallel scan reports the blocks claimed by all participants out of
+     * the whole relation; a serial one the blocks of its range.
+     */
+    reader->progress_started =
+        checksum_progress_begin_relation(rel,
+                                         src->pstate != NULL ?
+                                         src->pstate->nitems :
+                                         src->end - src->next);
 
 #if PG_VERSION_NUM >= 170000
     {
@@ -137,16 +149,35 @@ checksum_block_reader_begin(ChecksumBlockReader *reader, Relation rel,
 Buffer
 checksum_block_reader_next(ChecksumBlockReader *reader)
 {
+    Buffer      buf;
+
 #if PG_VERSION_NUM >= 170000
-    return read_stream_next_buffer(reader->stream, NULL);
+    buf = read_stream_next_buffer(reader->stream, NULL);
 #else
     BlockNumber blkno = block_source_next(reader->src);
 
     if (blkno == InvalidBlockNumber)
         return InvalidBuffer;
-    return ReadBufferExtended(reader->rel, MAIN_FORKNUM, blkno, RBM_NORMAL,
-                              reader->bstrategy);
+    buf = ReadBufferExtended(reader->rel, MAIN_FORKNUM, blkno, RBM_NORMAL,
+                             reader->bstrategy);
 #endif
+
+    if (BufferIsValid(buf))
+    {
+        ChecksumParallelState *pstate = reader->src->pstate;
+
+        reader->nread++;
+        if (pstate != NULL)
+        {
+            uint32      claimed = pg_atomic_read_u32(&pstate->next_item);
+
+            checksum_progress_blocks_done(Min(claimed, pstate->nitems));
+        }
+        else
+            checksum_progress_blocks_done(reader->nread);
+    }
+
+    return buf;
 }
 
 /*
@@ -163,6 +194,8 @@ checksum_block_reader_end(ChecksumBlockReader *reader)
     read_stream_end(reader->stream);
     reader->stream = NULL;
 #endif
+    checksum_progress_end_relation(reader->progress_started);
+    reader->progress_started = false;
 }
 
 /*-------------------------------------------------------------------------

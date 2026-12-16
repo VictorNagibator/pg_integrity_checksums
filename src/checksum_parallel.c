@@ -15,12 +15,15 @@
 #include "catalog/pg_am.h"
 #include "miscadmin.h"
 #include "storage/dsm.h"
+#include "storage/sharedfileset.h"
 #include "storage/shm_toc.h"
 #include "utils/rel.h"
+#include "utils/sharedtuplestore.h"
 #include "utils/snapmgr.h"
 
 #include "checksum_internal.h"
 #include "checksum_hash.h"
+#include "checksum_progress.h"
 #include "checksum_parallel.h"
 #include "checksum_scan.h"
 #include "checksum_relation.h"
@@ -291,8 +294,6 @@ pg_integrity_checksums_parallel_worker_main(dsm_segment *seg, shm_toc *toc)
     uint32      start;
     uint32      end;
 
-    (void) seg;
-
     myresult->partial = 0;
     myresult->count = 0;
     myresult->skipped = 0;
@@ -333,18 +334,32 @@ pg_integrity_checksums_parallel_worker_main(dsm_segment *seg, shm_toc *toc)
         case CHECKSUM_TASK_TABLE_BUCKETS:
             {
                 char      **keynames;
+                pg_atomic_uint64 *shared = NULL;
+                const bool *wanted = NULL;
+                SharedTuplestoreAccessor *rows = NULL;
 
                 keynames = unpack_key_names(shm_toc_lookup(toc, CHECKSUM_KEY_KEYNAMES,
                                                            false),
                                             state->nkeys);
+                if (state->rows)
+                {
+                    SharedFileSet *fileset = shm_toc_lookup(toc, CHECKSUM_KEY_FILESET,
+                                                            false);
+
+                    SharedFileSetAttach(fileset, seg);
+                    rows = sts_attach(shm_toc_lookup(toc, CHECKSUM_KEY_STS, false),
+                                      ParallelWorkerNumber + 1, fileset);
+                    if (state->has_wanted)
+                        wanted = shm_toc_lookup(toc, CHECKSUM_KEY_WANTED, false);
+                }
+                else
+                    shared = shm_toc_lookup(toc, CHECKSUM_KEY_BUCKETS, false);
 
                 if (snapshot != NULL)
                     PushActiveSnapshot(snapshot);
 
-                pg_table_bucket_parallel_task(state, keynames,
-                                              shm_toc_lookup(toc, CHECKSUM_KEY_BUCKETS,
-                                                             false),
-                                              snapshot);
+                pg_table_bucket_parallel_task(state, keynames, shared, wanted,
+                                              rows, snapshot);
 
                 if (snapshot != NULL)
                     PopActiveSnapshot();
@@ -372,11 +387,16 @@ pg_integrity_checksums_parallel_worker_main(dsm_segment *seg, shm_toc *toc)
                 }
 
                 while (pg_integrity_checksums_parallel_consume(state, 1, &start, &end))
+                {
+                    /* Only the leader reports; see checksum_progress.c. */
+                    checksum_progress_relations_claimed(Min(pg_atomic_read_u32(&state->next_item),
+                                                            state->nitems));
                     compute_database_items(items, start, end, physical,
                                            state->algo, &acc64,
                                            physical ? NULL : &lacc,
                                            (!physical && !checksum_algo_is32(state->algo)) ? &lacc64 : NULL,
                                            &myresult->skipped);
+                }
 
                 if (pushed)
                     PopActiveSnapshot();
@@ -703,42 +723,47 @@ pg_integrity_checksums_parallel_scan_database(bool physical,
 
 
 /*
- * pg_integrity_checksums_parallel_scan_buckets - bucket checksums of one heap
+ * pg_integrity_checksums_parallel_scan_diff - a diff scan of one heap
  * relation in parallel
  *
- * The leader and the workers claim chunks of blocks like a table scan.  Each
- * participant accumulates its rows into private per-bucket accumulators and
- * adds them, once, into a shared array of (sum, count) pairs with atomic
- * additions; the logical accumulator is a plain sum, so the order does not
- * matter.  The result is added to the caller's acc32 or acc64 array (the one
- * that matches algo, nbuckets entries), which may already hold the rows of
- * other partitions.  The caller must have checked that workers > 0, that
- * the relation can use parallel workers and that its rows are hashed in
- * their own column order.
+ * The leader and the workers claim chunks of blocks like a table scan.  For
+ * key buckets and block ranges each participant accumulates its rows into
+ * private per-bucket accumulators and adds them, once, into a shared array
+ * of (sum, count) pairs with atomic additions; the logical accumulator is a
+ * plain sum, so the order does not matter.  The result is added to the
+ * caller's acc32 or acc64 array (the one that matches algo, nbuckets
+ * entries), which may already hold the rows of other partitions.
+ *
+ * For rows, each participant writes the rows of the wanted buckets to its
+ * own file of a shared tuplestore; the leader reads them all once the
+ * workers are done and hands each to row_cb.
+ *
+ * The caller must have checked that workers > 0, that the relation can use
+ * parallel workers and that its rows are hashed in their own column order.
  */
 void
-pg_integrity_checksums_parallel_scan_buckets(Oid reloid, uint32 nblocks,
-                                             int workers, ChecksumAlgo algo,
-                                             uint32 nbuckets, int nkeys,
-                                             char **keynames,
-                                             Snapshot snapshot,
-                                             ChecksumLogicalAccum *acc32,
-                                             ChecksumLogicalAccum64 *acc64)
+pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallelScan *scan,
+                                          Snapshot snapshot)
 {
     ParallelContext *pcxt;
     ParallelContext *volatile pcxt_cleanup = NULL;
     shm_toc_estimator e;
     ChecksumParallelState *state;
     ChecksumWorkerResult *results;
-    pg_atomic_uint64 *shared;
+    pg_atomic_uint64 *shared = NULL;
+    bool       *wanted = NULL;
+    SharedTuplestoreAccessor *rows = NULL;
     Size        names_size = 1;
-    Size        shared_size = sizeof(pg_atomic_uint64) * 2 * (Size) nbuckets;
+    Size        shared_size = sizeof(pg_atomic_uint64) * 2 * (Size) scan->nbuckets;
+    Size        wanted_size = sizeof(bool) * (Size) scan->nbuckets;
+    Size        sts_size = sts_estimate(scan->workers + 1);
     uint32      snapshot_size = (uint32) EstimateSnapshotSpace(snapshot);
+    int         nkeys_toc = 5;
     int         k;
     uint32      b;
 
-    for (k = 0; k < nkeys; k++)
-        names_size += strlen(keynames[k]) + 1;
+    for (k = 0; k < scan->nkeys; k++)
+        names_size += strlen(scan->keynames[k]) + 1;
 
     EnterParallelMode();
 
@@ -749,16 +774,28 @@ pg_integrity_checksums_parallel_scan_buckets(Oid reloid, uint32 nblocks,
 
         pcxt = CreateParallelContext("pg_integrity_checksums",
                                      "pg_integrity_checksums_parallel_worker_main",
-                                     workers);
+                                     scan->workers);
         pcxt_cleanup = pcxt;
 
         shm_toc_initialize_estimator(&e);
         shm_toc_estimate_chunk(&e, sizeof(ChecksumParallelState));
-        shm_toc_estimate_chunk(&e, sizeof(ChecksumWorkerResult) * workers);
+        shm_toc_estimate_chunk(&e, sizeof(ChecksumWorkerResult) * scan->workers);
         shm_toc_estimate_chunk(&e, snapshot_size);
         shm_toc_estimate_chunk(&e, names_size);
-        shm_toc_estimate_chunk(&e, shared_size);
-        shm_toc_estimate_keys(&e, 5);
+        if (scan->rows)
+        {
+            shm_toc_estimate_chunk(&e, sts_size);
+            shm_toc_estimate_chunk(&e, sizeof(SharedFileSet));
+            nkeys_toc += 2;
+            if (scan->wanted != NULL)
+            {
+                shm_toc_estimate_chunk(&e, wanted_size);
+                nkeys_toc++;
+            }
+        }
+        else
+            shm_toc_estimate_chunk(&e, shared_size);
+        shm_toc_estimate_keys(&e, nkeys_toc);
         pcxt->estimator = e;
 
         InitializeParallelDSM(pcxt);
@@ -767,20 +804,23 @@ pg_integrity_checksums_parallel_scan_buckets(Oid reloid, uint32 nblocks,
         shm_toc_insert(pcxt->toc, CHECKSUM_KEY_STATE, state);
         memset(state, 0, sizeof(ChecksumParallelState));
         state->task_type = CHECKSUM_TASK_TABLE_BUCKETS;
-        state->reloid = reloid;
+        state->reloid = scan->reloid;
         state->include_header = false;
-        state->algo = algo;
-        state->nitems = nblocks;
-        state->block_chunk = pg_integrity_checksums_block_chunk(nblocks);
+        state->algo = scan->algo;
+        state->nitems = scan->nblocks;
+        state->block_chunk = pg_integrity_checksums_block_chunk(scan->nblocks);
         state->snapshot_size = snapshot_size;
-        state->nbuckets = nbuckets;
-        state->nkeys = nkeys;
+        state->nbuckets = scan->nbuckets;
+        state->nkeys = scan->nkeys;
+        state->blocks_per_range = scan->blocks_per_range;
+        state->rows = scan->rows;
+        state->has_wanted = scan->rows && scan->wanted != NULL;
         pg_atomic_init_u32(&state->next_item, 0);
 
-        /* Not used by bucket scans, but every worker looks it up. */
-        results = shm_toc_allocate(pcxt->toc, sizeof(ChecksumWorkerResult) * workers);
+        /* Not used by diff scans, but every worker looks it up. */
+        results = shm_toc_allocate(pcxt->toc, sizeof(ChecksumWorkerResult) * scan->workers);
         shm_toc_insert(pcxt->toc, CHECKSUM_KEY_RESULTS, results);
-        memset(results, 0, sizeof(ChecksumWorkerResult) * workers);
+        memset(results, 0, sizeof(ChecksumWorkerResult) * scan->workers);
 
         {
             char       *snap = shm_toc_allocate(pcxt->toc, snapshot_size);
@@ -791,20 +831,42 @@ pg_integrity_checksums_parallel_scan_buckets(Oid reloid, uint32 nblocks,
 
         names = shm_toc_allocate(pcxt->toc, names_size);
         p = names;
-        for (k = 0; k < nkeys; k++)
+        for (k = 0; k < scan->nkeys; k++)
         {
-            Size        len = strlen(keynames[k]) + 1;
+            Size        len = strlen(scan->keynames[k]) + 1;
 
-            memcpy(p, keynames[k], len);
+            memcpy(p, scan->keynames[k], len);
             p += len;
         }
         *p = '\0';
         shm_toc_insert(pcxt->toc, CHECKSUM_KEY_KEYNAMES, names);
 
-        shared = shm_toc_allocate(pcxt->toc, shared_size);
-        for (b = 0; b < 2 * nbuckets; b++)
-            pg_atomic_init_u64(&shared[b], 0);
-        shm_toc_insert(pcxt->toc, CHECKSUM_KEY_BUCKETS, shared);
+        if (scan->rows)
+        {
+            SharedFileSet *fileset = shm_toc_allocate(pcxt->toc, sizeof(SharedFileSet));
+            SharedTuplestore *sts = shm_toc_allocate(pcxt->toc, sts_size);
+
+            SharedFileSetInit(fileset, pcxt->seg);
+            shm_toc_insert(pcxt->toc, CHECKSUM_KEY_FILESET, fileset);
+            rows = sts_initialize(sts, scan->workers + 1, 0, 0,
+                                  SHARED_TUPLESTORE_SINGLE_PASS, fileset,
+                                  "pg_integrity_checksums_rows");
+            shm_toc_insert(pcxt->toc, CHECKSUM_KEY_STS, sts);
+
+            if (scan->wanted != NULL)
+            {
+                wanted = shm_toc_allocate(pcxt->toc, wanted_size);
+                memcpy(wanted, scan->wanted, wanted_size);
+                shm_toc_insert(pcxt->toc, CHECKSUM_KEY_WANTED, wanted);
+            }
+        }
+        else
+        {
+            shared = shm_toc_allocate(pcxt->toc, shared_size);
+            for (b = 0; b < 2 * scan->nbuckets; b++)
+                pg_atomic_init_u64(&shared[b], 0);
+            shm_toc_insert(pcxt->toc, CHECKSUM_KEY_BUCKETS, shared);
+        }
 
         LaunchParallelWorkers(pcxt);
 
@@ -812,25 +874,41 @@ pg_integrity_checksums_parallel_scan_buckets(Oid reloid, uint32 nblocks,
             WaitForParallelWorkersToAttach(pcxt);
 
         /* The leader scans its own share like a worker. */
-        pg_table_bucket_parallel_task(state, keynames, shared, snapshot);
+        pg_table_bucket_parallel_task(state, scan->keynames, shared, wanted,
+                                      rows, snapshot);
 
         if (pcxt->nworkers_launched > 0)
             WaitForParallelWorkersToFinish(pcxt);
 
-        for (b = 0; b < nbuckets; b++)
+        if (scan->rows)
         {
-            uint64      sum = pg_atomic_read_u64(&shared[2 * b]);
-            uint64      count = pg_atomic_read_u64(&shared[2 * b + 1]);
+            MinimalTuple record;
 
-            if (checksum_algo_is32(algo))
+            sts_begin_parallel_scan(rows);
+            while ((record = sts_parallel_scan_next(rows, NULL)) != NULL)
             {
-                acc32[b].sum += sum;
-                acc32[b].count += count;
+                scan->row_cb(record, scan->row_arg);
+                CHECK_FOR_INTERRUPTS();
             }
-            else
+            sts_end_parallel_scan(rows);
+        }
+        else
+        {
+            for (b = 0; b < scan->nbuckets; b++)
             {
-                acc64[b].sum += sum;
-                acc64[b].count += count;
+                uint64      sum = pg_atomic_read_u64(&shared[2 * b]);
+                uint64      count = pg_atomic_read_u64(&shared[2 * b + 1]);
+
+                if (checksum_algo_is32(scan->algo))
+                {
+                    scan->acc32[b].sum += sum;
+                    scan->acc32[b].count += count;
+                }
+                else
+                {
+                    scan->acc64[b].sum += sum;
+                    scan->acc64[b].count += count;
+                }
             }
         }
     }

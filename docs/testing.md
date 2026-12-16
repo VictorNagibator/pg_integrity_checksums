@@ -158,7 +158,7 @@ push when the files it tests change.
 | CI | PRs, `main`, nightly | Regression and TAP tests on Linux x86_64 and arm64, macOS arm64, Windows x64 (MinGW), FreeBSD amd64 and arm64 |
 | Quality | PRs, `main`, nightly | Coverage (regression tests, uploaded to Codecov) and an ASAN/UBSAN build running every regression test except `parallel` |
 | CodeQL | every PR and `main` push, weekly | Static analysis of the C and Go sources |
-| C analysis | PRs, `main`, nightly | `clang-tidy` (`.clang-tidy`) against PostgreSQL 12 and 19 headers; nightly and by hand, every regression test under Valgrind memcheck on a PostgreSQL 19 built with `USE_VALGRIND` |
+| C analysis | PRs, `main`, nightly | `clang-tidy` (`.clang-tidy`) against PostgreSQL 12 and 19 headers; nightly, by hand and on PRs labelled `valgrind`, every regression test under Valgrind memcheck on a PostgreSQL 19 built with `USE_VALGRIND` |
 | Big-endian | weekly, manual | Fixed logical baselines (arrays, ranges, multiranges, composites, enums, numeric, text) on s390x (QEMU, PostgreSQL 16) |
 | Release Metadata | PRs, `main` | Version in the control file, `META.json`, `Changes` and upgrade scripts agree |
 | Docs | PRs, `main` | `mkdocs build --strict`; deploys the site from `main` |

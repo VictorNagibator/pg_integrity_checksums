@@ -4,7 +4,8 @@
 #   pull requests that touch the C sources, against the oldest and newest
 #   supported PostgreSQL headers, so both sides of PG_VERSION_NUM guards are
 #   analysed;
-# - Valgrind memcheck, nightly and by hand: every regression test against a
+# - Valgrind memcheck, nightly, by hand, and on a pull request labelled
+#   "valgrind": every regression test against a
 #   PostgreSQL built with USE_VALGRIND, which marks palloc'd memory so reads
 #   of uninitialized bytes (and so of nondeterministic checksum input) and
 #   of freed or out-of-chunk memory are reported, in parallel workers too.
@@ -20,6 +21,7 @@ on:
       - ".github/workflows/analysis.yml"
   pull_request:
     branches: [ main ]
+    types: [ opened, synchronize, reopened, labeled ]
     paths:
       - "src/**"
       - "third_party/**"
@@ -83,7 +85,10 @@ jobs:
 
   valgrind:
     name: Valgrind (PostgreSQL 19)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.pull_request.labels.*.name, 'valgrind')
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     env:

@@ -172,5 +172,6 @@ Breaking changes must be called out explicitly in `Changes` and in
 ## Code style
 
 Follow PostgreSQL C style and the conventions already used in
-`src/`. Keep functions focused, remove dead code, and document
+`src/`, indented with 4 spaces (no tabs, no trailing whitespace; the Style
+workflow checks it). Go code is `gofmt`-formatted and passes `staticcheck`. Keep functions focused, remove dead code, and document
 non-obvious checksum semantics. Prefer clear names over abbreviations.

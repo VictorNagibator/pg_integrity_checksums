@@ -143,8 +143,9 @@ push when the files it tests change.
 | Docs | PRs, `main` | `mkdocs build --strict`; deploys the site from `main` |
 | CI Gate | every PR | Waits for all other checks on the PR and fails if any failed; the single required check |
 | Workflow Lint | PRs, `main` | `actionlint` on the workflows |
+| Style | every PR and `main` push | No tabs or trailing whitespace in `src/`; spell check with `typos` (`.typos.toml`) |
 | Scorecard | `main`, weekly | OpenSSF Scorecard supply-chain checks, results in code scanning |
-| CLI | PRs, `main` | Go unit tests, `-race`, `go vet`, build, Codecov upload |
+| CLI | PRs, `main`, weekly | Go unit tests, `-race`, `go vet`, build, Codecov upload; `gofmt`, `staticcheck` and `govulncheck` |
 | CLI Integration | PRs, `main`, nightly | CLI against a real server for each PostgreSQL version, plus the composite action |
 | CLI Docker | PRs, `main` | Builds and smoke-tests the CLI image |
 | Docker images | PRs (smoke test), `v*` tags | PostgreSQL 12–19 images with the extension, pushed to GHCR on a tag |
@@ -164,7 +165,10 @@ the documentation dependencies to hashes (`requirements-docs.txt` is generated
 from `requirements-docs.in` with `pip-compile --generate-hashes`).  Workflows
 get a read-only token; write permissions are granted per job.  Dependabot
 updates the actions (including the composite action in `cli/action.yml`), the
-Go modules, the CLI base images and the documentation dependencies.
+Go modules, the CLI base images and the documentation dependencies.  The Go
+toolchain the CLI is tested and released with is the `toolchain` line in
+`cli/go.mod`; Dependabot does not bump it, `govulncheck` (weekly) fails when
+that toolchain has a vulnerability the CLI can reach.
 
 ## Releasing
 

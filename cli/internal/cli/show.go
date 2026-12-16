@@ -1,0 +1,130 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/baseline"
+)
+
+// runShow prints baseline metadata or the full stored document. Like diff,
+// it accepts flags on either side of the filename.
+func runShow(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	_ = ctx
+	fs := newFlagSet("show", stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: pg_integrity_checksums show [--format text|json] [--objects] FILE")
+	}
+	formatValue := "text"
+	outputPath := "-"
+	showObjects := false
+	files := make([]string, 0, 1)
+
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-h" || a == "--help":
+			fs.Usage()
+			return 0
+		case a == "--format":
+			i++
+			if i >= len(args) {
+				return commandError(stderr, errors.New("--format requires a value"))
+			}
+			formatValue = args[i]
+		case strings.HasPrefix(a, "--format="):
+			formatValue = strings.TrimPrefix(a, "--format=")
+		case a == "--output":
+			i++
+			if i >= len(args) {
+				return commandError(stderr, errors.New("--output requires a value"))
+			}
+			outputPath = args[i]
+		case strings.HasPrefix(a, "--output="):
+			outputPath = strings.TrimPrefix(a, "--output=")
+		case a == "--objects":
+			showObjects = true
+		case a == "--":
+			files = append(files, args[i+1:]...)
+			i = len(args)
+		case strings.HasPrefix(a, "-") && a != "-":
+			return commandError(stderr, fmt.Errorf("unknown show flag %q", a))
+		default:
+			files = append(files, a)
+		}
+	}
+	if len(files) != 1 {
+		fmt.Fprintln(stderr, "error: show requires one baseline file")
+		fs.Usage()
+		return 2
+	}
+	format, err := parseFormat(formatValue)
+	if err != nil {
+		return commandError(stderr, err)
+	}
+	if format == "junit" {
+		return commandError(stderr, errors.New("show does not support --format junit"))
+	}
+	if sameFilePath(outputPath, files[0]) {
+		return commandError(stderr, errors.New("--output must not overwrite the baseline input"))
+	}
+	out, closeOutput, err := outputWriter(stdout, outputPath)
+	if err != nil {
+		return commandError(stderr, err)
+	}
+	defer closeOutput()
+	stdout = out
+	b, err := baseline.Load(files[0])
+	if err != nil {
+		fmt.Fprintf(stderr, "error: invalid baseline: %v\n", err)
+		return 3
+	}
+	if format == "json" {
+		if err := encodeJSON(stdout, b); err != nil {
+			return commandError(stderr, err)
+		}
+		return 0
+	}
+	ok, skipped := 0, 0
+	for _, o := range b.Objects {
+		if o.Status == baseline.StatusOK {
+			ok++
+		} else {
+			skipped++
+		}
+	}
+	fmt.Fprintf(stdout, "format: %s\n", b.Format)
+	if b.BaselineID != "" {
+		fmt.Fprintf(stdout, "baseline_id: %s\n", b.BaselineID)
+	}
+	fmt.Fprintf(stdout, "created_at: %s\n", b.CreatedAt)
+	fmt.Fprintf(stdout, "kind: %s\n", b.Kind)
+	fmt.Fprintf(stdout, "extension: %s\n", b.ExtensionVersion)
+	fmt.Fprintf(stdout, "postgres: %d\n", b.PostgresVersion)
+	fmt.Fprintf(stdout, "database: %s\n", b.Database)
+	if b.Kind == baseline.KindPhysical {
+		fmt.Fprintf(stdout, "system_identifier: %s\n", b.SystemIdentifier)
+		fmt.Fprintf(stdout, "database_oid: %d\n", b.DatabaseOID)
+	}
+	fmt.Fprintf(stdout, "objects: %d (ok=%d skipped=%d)\n", len(b.Objects), ok, skipped)
+	if showObjects {
+		for _, o := range b.Objects {
+			line := fmt.Sprintf("%-5s %s.%s", o.Kind, o.Schema, o.Name)
+			if o.Kind == baseline.ObjectIndex && o.TableName != "" {
+				line += fmt.Sprintf(" on %s.%s", o.TableSchema, o.TableName)
+			}
+			line += fmt.Sprintf(" %s", o.Status)
+			if o.Checksum != "" {
+				line += " " + o.Checksum
+			}
+			if o.Reason != "" {
+				line += " reason=" + o.Reason
+			}
+			fmt.Fprintln(stdout, line)
+		}
+	}
+	return 0
+}

@@ -167,12 +167,16 @@ jobs:
       - name: Look for Valgrind errors
         if: always()
         run: |
-          if grep -l VALGRINDERROR-BEGIN vglogs/*.log; then
-            for f in $(grep -l VALGRINDERROR-BEGIN vglogs/*.log); do
+          found=0
+          for f in vglogs/*.log; do
+            if grep -q VALGRINDERROR-BEGIN "$f"; then
+              found=1
               echo "::group::$f"
               cat "$f"
               echo "::endgroup::"
-            done
+            fi
+          done
+          if [ "$found" -eq 1 ]; then
             echo "::error::Valgrind reported errors (logs above)"
             exit 1
           fi

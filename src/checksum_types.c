@@ -85,14 +85,13 @@ typedef enum LogicalFastPath
  * valid for the life of the backend; dynahash does not move entries.  A
  * syscache invalidation (of pg_type or pg_proc) only bumps
  * logical_type_cache_generation, and an entry whose generation is out of
- * date is rebuilt in place on its next lookup.  This replaces the earlier
- * scheme of destroying the whole table on invalidation, which forced every
- * lookup to return a copy.
+ * date is rebuilt in place on its next lookup, so callers may keep the
+ * pointer instead of copying the entry.
  *
  * The send/output function fields describe the base type of a domain, so a
  * domain value is encoded with a single lookup.  The FmgrInfo structs are
- * filled once per entry instead of once per value: OidSendFunctionCall()
- * used to repeat the pg_proc lookup for every cell.
+ * filled once per entry instead of once per value, which saves the pg_proc
+ * lookup OidSendFunctionCall() would do for every cell.
  */
 struct LogicalTypeInfo
 {

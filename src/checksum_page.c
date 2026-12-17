@@ -39,7 +39,7 @@ extern uint16 pg_checksum_page(char *page, BlockNumber blkno);
 #undef pg_checksum_page
 
 /*-------------------------------------------------------------------------
- * PAGE LEVEL FUNCTIONS (Physical only)
+ * Page checksums (physical only)
  *-------------------------------------------------------------------------
  */
 
@@ -440,7 +440,7 @@ pg_relation_page_checksum_status(PG_FUNCTION_ARGS)
 }
 
 /*-------------------------------------------------------------------------
- * CELL LEVEL FUNCTIONS (Logical only)
+ * Cell checksums (logical only)
  *-------------------------------------------------------------------------
  */
 

@@ -169,9 +169,9 @@ func Snapshot(ctx context.Context, db *sql.DB, opts Options) (*baseline.Baseline
 	// Read first, they can only lag behind the snapshot: a change that
 	// commits in between is in the checksum but not yet in the counters, and
 	// merely forces a recomputation on the next run. Read inside the
-	// transaction (as before), a change committed after the snapshot was
-	// taken could be counted but not checksummed, and the stale checksum would
-	// then be reused forever.
+	// transaction, a change committed after the snapshot was taken could be
+	// counted but not checksummed, and the stale checksum would then be
+	// reused forever.
 	statsByOID, err := readTableStats(ctx, db)
 	if err != nil {
 		return nil, err

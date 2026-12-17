@@ -15,9 +15,9 @@
  *
  * These primitives run several times per column of every row, so they are
  * defined here as static inline functions: calls across translation units
- * cannot be inlined by the compiler, and the call overhead used to be a
- * quarter of a logical table checksum.  Their results are part of stored
- * baselines and must never change.
+ * cannot be inlined by the compiler, and the call overhead is a large part
+ * of a logical table checksum.  Their results are part of stored baselines
+ * and must never change.
  *-------------------------------------------------------------------------
  */
 

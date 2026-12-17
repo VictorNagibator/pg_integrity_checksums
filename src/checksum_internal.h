@@ -5,7 +5,8 @@
  *    accumulators, database scan items and backend helpers.  Each module's
  *    interface is in its own header (checksum_hash.h, checksum_types.h,
  *    checksum_validation.h, checksum_tuple.h, checksum_parallel.h,
- *    checksum_scan.h, checksum_relation.h).
+ *    checksum_scan.h, checksum_relation.h, checksum_database.h,
+ *    checksum_progress.h).
  *
  *-------------------------------------------------------------------------
  */

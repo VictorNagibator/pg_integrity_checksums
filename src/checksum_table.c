@@ -45,7 +45,7 @@ static void pg_table_logical_checksum_accum(Oid reloid, bool check_privileges,
                                             TupleDesc order_desc);
 
 /*-------------------------------------------------------------------------
- * Partitioned Table Helpers
+ * Partitioned table helpers
  *-------------------------------------------------------------------------
  */
 
@@ -117,7 +117,7 @@ pg_integrity_checksums_leaf_indexes(Oid indexoid)
 }
 
 /*-------------------------------------------------------------------------
- * TABLE LEVEL FUNCTIONS (Physical and Logical)
+ * Table checksums (physical and logical)
  *-------------------------------------------------------------------------
  */
 

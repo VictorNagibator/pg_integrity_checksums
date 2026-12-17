@@ -35,7 +35,7 @@
 #include "checksum_progress.h"
 
 /*-------------------------------------------------------------------------
- * DATABASE LEVEL FUNCTIONS (Physical and Logical)
+ * Database checksums (physical and logical)
  *-------------------------------------------------------------------------
  */
 
@@ -82,20 +82,21 @@ relation_name_cmp(const void *a, const void *b)
 }
 
 /*
- * compute_database_checksum_internal - Core database checksum calculation
+ * compute_database_checksum_internal - core database checksum calculation
  *
- * Computes a checksum for the entire database by aggregating checksums
- * of all relations.  EXECUTE on the SQL functions is revoked from PUBLIC; a
- * role that was granted it also needs SELECT on every relation it scans,
- * which compute_database_item() checks (superusers read everything).
+ * Collects the relations of the database that the include_* flags and the
+ * optional sorted OID filter select, as the statement snapshot sees them,
+ * and folds their checksums into one order-independent aggregate, serially
+ * or with parallel workers.  A relation without a usable checksum fails the
+ * call in strict mode and is skipped (and counted) otherwise.
  *
- * Features:
- * 1. Uses a consistent snapshot for data consistency
- * 2. Can filter out system catalogs and TOAST tables
- * 3. Skips relations that cannot be processed (with error handling)
- * 4. Handles both physical and logical checksum modes
+ * EXECUTE on the SQL functions is revoked from PUBLIC; a role that was
+ * granted it also needs SELECT on every relation it scans, which
+ * compute_database_item() checks (superusers read everything).
  *
- * Returns a 64-bit FNV-1a hash.
+ * When "out" is not NULL the per-relation outcomes and names are returned
+ * through it, for the set-returning functions.  The result is a digest of
+ * the width of "algo" (physical checksums: always 64 bits).
  */
 static uint64
 compute_database_checksum_internal(bool physical, bool include_system,
@@ -501,7 +502,7 @@ pg_database_physical_checksum_algo(PG_FUNCTION_ARGS)
 }
 
 /*-------------------------------------------------------------------------
- * PER-RELATION DATABASE FUNCTIONS
+ * Per-relation database checksums
  *-------------------------------------------------------------------------
  */
 

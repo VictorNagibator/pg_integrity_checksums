@@ -506,13 +506,11 @@ pg_integrity_checksums_mask_page(Page page, char *dst, ChecksumPageKind kind,
  * Used for TOAST relations, which are checksummed page by page rather than
  * through the visible-tuple path.  Pages are hashed through
  * pg_integrity_checksums_mask_page(), so hint bits and the stale in-buffer
- * pd_checksum do not leak into the result.  Only the accumulator that
- * matches "algo" is used.
+ * pd_checksum do not leak into the result.
  */
 void
 scan_relation_raw_pages(Relation rel, BlockNumber start, BlockNumber end,
-                        ChecksumAlgo algo, ChecksumAccum *acc32,
-                        ChecksumAccum64 *acc64)
+                        ChecksumAlgo algo, ChecksumAggregate *agg)
 {
     BufferAccessStrategy bstrategy = GetAccessStrategy(BAS_BULKREAD);
     ChecksumBlockSource src;
@@ -537,10 +535,7 @@ scan_relation_raw_pages(Relation rel, BlockNumber start, BlockNumber end,
         page_hash = hash_bytes_algo(0, masked.data, BLCKSZ, algo);
         page_hash = combine_hash(page_hash, blkno, algo);
 
-        if (checksum_algo_is32(algo))
-            checksum_accum_add(acc32, (uint32) page_hash);
-        else
-            checksum_accum64_add(acc64, page_hash);
+        checksum_agg_add(agg, page_hash);
 
         if ((blkno & 63) == 0)
             CHECK_FOR_INTERRUPTS();

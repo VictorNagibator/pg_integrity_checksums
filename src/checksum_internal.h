@@ -74,8 +74,8 @@ typedef enum ChecksumAlgo
 /*
  * checksum_algo_is32 - does the algorithm produce a 32-bit digest?
  *
- * 32-bit algorithms share the 32-bit aggregation (ChecksumAccum,
- * ChecksumLogicalAccum), 64-bit ones the 64-bit variants.
+ * 32-bit algorithms share the 32-bit aggregations (CHECKSUM_AGG_XOR32,
+ * CHECKSUM_AGG_SUM32), 64-bit ones the 64-bit variants.
  */
 static inline bool
 checksum_algo_is32(ChecksumAlgo algo)
@@ -103,41 +103,36 @@ checksum_algo_basis(ChecksumAlgo algo)
 }
 
 /*
- * ChecksumAccum - order-independent aggregate of 32-bit physical hashes
+ * ChecksumAggKind - how a ChecksumAggregate folds hashes and finalizes
  *
- * Each hash is mixed and XORed; the count distinguishes an empty scan from
- * a non-empty one.
+ * Physical checksums mix each hash and XOR it in (XOR32, XOR64); logical
+ * checksums add the mixed hashes, which keeps duplicate rows from cancelling
+ * out (SUM32, SUM64).  The width is that of the algorithm, except for the
+ * physical database checksum, which is always aggregated in 64 bits.
  */
-typedef struct ChecksumAccum
+typedef enum ChecksumAggKind
 {
-    uint32      partial;
-    uint64      count;
-} ChecksumAccum;
-
-/* 64-bit variant of ChecksumAccum. */
-typedef struct ChecksumAccum64
-{
-    uint64      partial;
-    uint64      count;
-} ChecksumAccum64;
+    CHECKSUM_AGG_XOR32,
+    CHECKSUM_AGG_XOR64,
+    CHECKSUM_AGG_SUM32,
+    CHECKSUM_AGG_SUM64
+} ChecksumAggKind;
 
 /*
- * ChecksumLogicalAccum - sum-and-count aggregate for logical checksums
+ * ChecksumAggregate - order-independent aggregate of item hashes
  *
- * Addition preserves duplicate rows while remaining order-independent.
+ * "state" is the XOR (XOR kinds, only the low 32 bits for XOR32) or the sum
+ * (SUM kinds) of the mixed hashes; the count distinguishes an empty scan
+ * from a non-empty one.  Because the result depends neither on the order of
+ * the items nor on how they are split, the (state, count) pairs of parallel
+ * participants are merged with checksum_agg_merge().  See checksum_hash.h.
  */
-typedef struct ChecksumLogicalAccum
+typedef struct ChecksumAggregate
 {
-    uint64      sum;
+    ChecksumAggKind kind;
+    uint64      state;
     uint64      count;
-} ChecksumLogicalAccum;
-
-/* 64-bit variant of ChecksumLogicalAccum. */
-typedef struct ChecksumLogicalAccum64
-{
-    uint64      sum;
-    uint64      count;
-} ChecksumLogicalAccum64;
+} ChecksumAggregate;
 
 /*
  * ChecksumTaskType - identifies which checksum a parallel scan computes

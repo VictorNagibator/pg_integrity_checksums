@@ -40,49 +40,6 @@
 #include "checksum_scan.h"
 #include "checksum_relation.h"
 
-static uint64 pg_index_physical_checksum_common(Oid indexoid,
-                                                bool check_privileges,
-                                                ChecksumAlgo algo,
-                                                bool *is_null);
-static uint64 pg_index_logical_checksum_common(Oid indexoid,
-                                               bool check_privileges,
-                                               ChecksumAlgo algo,
-                                               bool *is_null);
-
-/*
- * Accumulator helpers: fold into or finalize the accumulator that matches
- * "algo"; the other one is ignored.  32-bit results are zero-extended.
- */
-static inline void
-physical_accum_add(ChecksumAlgo algo, ChecksumAccum *acc32,
-                   ChecksumAccum64 *acc64, uint64 h)
-{
-    if (checksum_algo_is32(algo))
-        checksum_accum_add(acc32, (uint32) h);
-    else
-        checksum_accum64_add(acc64, h);
-}
-
-static inline uint64
-physical_accum_finalize(ChecksumAlgo algo, ChecksumAccum *acc32,
-                        ChecksumAccum64 *acc64)
-{
-    if (checksum_algo_is32(algo))
-        return checksum_accum_finalize(acc32);
-
-    return checksum_accum64_finalize(acc64);
-}
-
-static inline void
-logical_accum_add_algo(ChecksumAlgo algo, ChecksumLogicalAccum *acc32,
-                       ChecksumLogicalAccum64 *acc64, uint64 h)
-{
-    if (checksum_algo_is32(algo))
-        logical_accum_add(acc32, (uint32) h);
-    else
-        logical_accum_add64(acc64, h);
-}
-
 /*-------------------------------------------------------------------------
  * Index checksums (physical and logical)
  *-------------------------------------------------------------------------
@@ -156,7 +113,7 @@ pg_index_physical_checksum_algo(PG_FUNCTION_ARGS)
     indexoid = PG_GETARG_OID(0);
     algorithm = checksum_algorithm(PG_GETARG_TEXT_PP(1));
 
-    result = pg_index_physical_checksum_common(indexoid, true, algorithm,
+    result = pg_index_physical_checksum_calc(indexoid, true, algorithm,
                                                &is_null);
     if (is_null)
         PG_RETURN_NULL();
@@ -173,11 +130,11 @@ pg_index_physical_partitioned_checksum(Oid indexoid, ChecksumAlgo algo,
                                        bool *is_null)
 {
     List       *parts = pg_integrity_checksums_leaf_indexes(indexoid);
-    ChecksumAccum acc32 = {0, 0};
-    ChecksumAccum64 acc64 = {0, 0};
+    ChecksumAggregate agg;
     ListCell   *lc;
 
     *is_null = false;
+    checksum_agg_init_physical(&agg, algo);
 
     foreach(lc, parts)
     {
@@ -185,14 +142,13 @@ pg_index_physical_partitioned_checksum(Oid indexoid, ChecksumAlgo algo,
         bool        part_null = false;
         uint64      part_checksum;
 
-        part_checksum = pg_index_physical_checksum_common(partoid, false, algo,
+        part_checksum = pg_index_physical_checksum_calc(partoid, false, algo,
                                                           &part_null);
         if (part_null)
             *is_null = true;
         else
-            physical_accum_add(algo, &acc32, &acc64,
-                               combine_hash(part_checksum, (uint64) partoid,
-                                            algo));
+            checksum_agg_add(&agg, combine_hash(part_checksum,
+                                                (uint64) partoid, algo));
     }
 
     list_free(parts);
@@ -200,22 +156,21 @@ pg_index_physical_partitioned_checksum(Oid indexoid, ChecksumAlgo algo,
     if (*is_null)
         return 0;
 
-    return combine_hash(physical_accum_finalize(algo, &acc32, &acc64),
-                        (uint64) indexoid, algo);
+    return combine_hash(checksum_agg_finalize(&agg), (uint64) indexoid,
+                        algo);
 }
 
 /*
- * pg_index_physical_checksum_common - physical index checksum for one algo
+ * pg_index_physical_checksum_calc - physical index checksum for one algo
  *
  * Sets *is_null for unsupported access methods.
  */
-static uint64
-pg_index_physical_checksum_common(Oid indexoid, bool check_privileges,
-                                  ChecksumAlgo algo, bool *is_null)
+uint64
+pg_index_physical_checksum_calc(Oid indexoid, bool check_privileges,
+                                ChecksumAlgo algo, bool *is_null)
 {
     Relation    idxRel;
-    ChecksumAccum acc32 = {0, 0};
-    ChecksumAccum64 acc64 = {0, 0};
+    ChecksumAggregate agg;
     uint64      index_checksum;
     uint64      index_type_hash;
     bool        is_brin;
@@ -223,6 +178,7 @@ pg_index_physical_checksum_common(Oid indexoid, bool check_privileges,
     int         workers;
 
     *is_null = false;
+    checksum_agg_init_physical(&agg, algo);
 
     /* Open index */
     idxRel = index_open(indexoid, AccessShareLock);
@@ -270,17 +226,16 @@ pg_index_physical_checksum_common(Oid indexoid, bool check_privileges,
         ChecksumBlockSource src;
 
         checksum_block_source_range(&src, 0, nblocks);
-        scan_index_blocks_physical(idxRel, &src, is_brin, algo,
-                                   &acc32, &acc64, bstrategy);
+        scan_index_blocks_physical(idxRel, &src, is_brin, algo, &agg,
+                                   bstrategy);
         FreeAccessStrategy(bstrategy);
     }
     else
         pg_integrity_checksums_parallel_scan_blocks(CHECKSUM_TASK_INDEX_PHYSICAL,
                                                     indexoid, false, nblocks,
-                                                    workers, algo, &acc32,
-                                                    NULL, &acc64, NULL);
+                                                    workers, algo, &agg);
 
-    index_checksum = physical_accum_finalize(algo, &acc32, &acc64);
+    index_checksum = checksum_agg_finalize(&agg);
 
     /* Generic indexes also fold in their access-method metadata. */
     if (!is_brin)
@@ -309,17 +264,6 @@ pg_index_physical_checksum_common(Oid indexoid, bool check_privileges,
     index_close(idxRel, AccessShareLock);
 
     return index_checksum;
-}
-
-/*
- * pg_index_physical_checksum_calc - physical index checksum for one algo
- */
-uint64
-pg_index_physical_checksum_calc(Oid indexoid, bool check_privileges,
-                                ChecksumAlgo algo, bool *is_null)
-{
-    return pg_index_physical_checksum_common(indexoid, check_privileges,
-                                             algo, is_null);
 }
 
 /*-------------------------------------------------------------------------
@@ -370,7 +314,7 @@ pg_index_logical_checksum_algo(PG_FUNCTION_ARGS)
     indexoid = PG_GETARG_OID(0);
     algorithm = checksum_algorithm(PG_GETARG_TEXT_PP(1));
 
-    result = pg_index_logical_checksum_common(indexoid, true, algorithm,
+    result = pg_index_logical_checksum_calc(indexoid, true, algorithm,
                                               &is_null);
     if (is_null)
         PG_RETURN_NULL();
@@ -598,17 +542,12 @@ pg_index_logical_scan_init(Oid indexoid, Snapshot snapshot,
     return true;
 }
 
-/*
- * IndexLogicalVisitorState - accumulator state for a logical index scan
- *
- * Only the accumulator that matches "algo" is used.
- */
+/* IndexLogicalVisitorState - state of a logical index scan */
 typedef struct IndexLogicalVisitorState
 {
     IndexLogicalScanState *scanstate;
     ChecksumAlgo algo;
-    ChecksumLogicalAccum *acc32;
-    ChecksumLogicalAccum64 *acc64;
+    ChecksumAggregate *agg;
 } IndexLogicalVisitorState;
 
 /*
@@ -677,23 +616,19 @@ index_logical_tuple_visitor(Relation rel, Page page, BlockNumber blkno,
                                    &row_hash))
         return;
 
-    logical_accum_add_algo(state->algo, state->acc32, state->acc64, row_hash);
+    checksum_agg_add(state->agg, row_hash);
 }
 
 /*
  * pg_index_logical_scan_blocks - hash index definitions over the heap
  * blocks of a source
- *
- * Only the accumulator that matches "algo" is used.
  */
 void
 pg_index_logical_scan_blocks(IndexLogicalScanState *scanstate,
-                                  ChecksumBlockSource *src,
-                                  ChecksumAlgo algo,
-                                  ChecksumLogicalAccum *acc32,
-                                  ChecksumLogicalAccum64 *acc64)
+                             ChecksumBlockSource *src, ChecksumAlgo algo,
+                             ChecksumAggregate *agg)
 {
-    IndexLogicalVisitorState state = {scanstate, algo, acc32, acc64};
+    IndexLogicalVisitorState state = {scanstate, algo, agg};
 
     scan_visible_tuples(scanstate->heapRel, src, scanstate->snapshot,
                         scanstate->bstrategy, false,
@@ -735,15 +670,11 @@ pg_index_logical_scan_end(IndexLogicalScanState *scanstate)
  *
  * A physical index checksum remains the tool for detecting missing/corrupt
  * index entries; this logical checksum is a fingerprint of the expected
- * logical index content.
- *
- * Only the accumulator that matches "algo" is used.
+ * logical index content.  "agg" is a logical aggregate for "algo".
  */
 static void
 pg_index_logical_checksum_accum(Oid indexoid, bool check_privileges,
-                                ChecksumAlgo algo,
-                                ChecksumLogicalAccum *acc32,
-                                ChecksumLogicalAccum64 *acc64,
+                                ChecksumAlgo algo, ChecksumAggregate *agg,
                                 bool *is_null)
 {
     Relation    idxRel;
@@ -784,12 +715,12 @@ pg_index_logical_checksum_accum(Oid indexoid, bool check_privileges,
             bool        part_null = false;
             uint64      part_checksum;
 
-            part_checksum = pg_index_logical_checksum_common(partoid, false,
+            part_checksum = pg_index_logical_checksum_calc(partoid, false,
                                                              algo, &part_null);
             if (part_null)
                 any_null = true;
             else
-                logical_accum_add_algo(algo, acc32, acc64, part_checksum);
+                checksum_agg_add(agg, part_checksum);
         }
 
         list_free(parts);
@@ -834,8 +765,7 @@ pg_index_logical_checksum_accum(Oid indexoid, bool check_privileges,
         ChecksumBlockSource src;
 
         checksum_block_source_range(&src, 0, nblocks);
-        pg_index_logical_scan_blocks(&scanstate, &src, algo,
-                                          acc32, acc64);
+        pg_index_logical_scan_blocks(&scanstate, &src, algo, agg);
         pg_index_logical_scan_end(&scanstate);
     }
     else
@@ -843,35 +773,12 @@ pg_index_logical_checksum_accum(Oid indexoid, bool check_privileges,
         pg_index_logical_scan_end(&scanstate);
         pg_integrity_checksums_parallel_scan_blocks(CHECKSUM_TASK_INDEX_LOGICAL,
                                                     indexoid, false, nblocks,
-                                                    workers, algo, NULL, acc32,
-                                                    NULL, acc64);
+                                                    workers, algo, agg);
     }
 
     pg_integrity_checksums_restore_user(&owner_ctx);
     if (OidIsValid(heapoid))
         UnlockRelationOid(heapoid, AccessShareLock);
-}
-
-/*
- * pg_index_logical_checksum_common - logical index checksum for one algo
- */
-static uint64
-pg_index_logical_checksum_common(Oid indexoid, bool check_privileges,
-                                 ChecksumAlgo algo, bool *is_null)
-{
-    ChecksumLogicalAccum acc32 = {0, 0};
-    ChecksumLogicalAccum64 acc64 = {0, 0};
-
-    pg_index_logical_checksum_accum(indexoid, check_privileges, algo,
-                                    &acc32, &acc64, is_null);
-
-    if (*is_null)
-        return 0;
-
-    if (checksum_algo_is32(algo))
-        return logical_accum_finalize(&acc32);
-
-    return logical_accum_finalize64(&acc64);
 }
 
 /*
@@ -881,6 +788,14 @@ uint64
 pg_index_logical_checksum_calc(Oid indexoid, bool check_privileges,
                                ChecksumAlgo algo, bool *is_null)
 {
-    return pg_index_logical_checksum_common(indexoid, check_privileges, algo,
-                                            is_null);
+    ChecksumAggregate agg;
+
+    checksum_agg_init_logical(&agg, algo);
+    pg_index_logical_checksum_accum(indexoid, check_privileges, algo, &agg,
+                                    is_null);
+
+    if (*is_null)
+        return 0;
+
+    return checksum_agg_finalize(&agg);
 }

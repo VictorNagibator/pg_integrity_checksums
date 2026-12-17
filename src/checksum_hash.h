@@ -82,18 +82,6 @@ fnv1a_64_hash(const void *data, size_t len, uint64 seed)
 }
 
 /*
- * pg_checksum_data_custom - FNV-1a 32-bit hash with the zero-seed convention
- *
- * Thin wrapper used by the data/text checksum functions and by the physical
- * tuple checksum.
- */
-static inline uint32
-pg_checksum_data_custom(const char *data, uint32 len, uint32 init_value)
-{
-    return fnv1a_32_hash(data, len, init_value);
-}
-
-/*
  * crc32c_update - continue a CRC-32C (Castagnoli) over a byte range
  *
  * "crc" is a finished CRC-32C value: 0 starts a new one, and passing the
@@ -263,45 +251,74 @@ extern bytea *checksum_bytea(uint64 value, int len);
  * or page and are inline for the same reason as the hash primitives.
  */
 
-/* checksum_accum_add - fold a single raw 32-bit hash into an accumulator */
+/* checksum_agg_init - start an empty aggregate of the given kind */
 static inline void
-checksum_accum_add(ChecksumAccum *acc, uint32 h)
+checksum_agg_init(ChecksumAggregate *agg, ChecksumAggKind kind)
 {
-    acc->partial ^= hash_mix32(h);
-    acc->count++;
+    agg->kind = kind;
+    agg->state = 0;
+    agg->count = 0;
 }
 
-/* checksum_accum64_add - fold a single raw 64-bit hash into an accumulator */
+/* checksum_agg_init_physical - an aggregate for physical hashes of "algo" */
 static inline void
-checksum_accum64_add(ChecksumAccum64 *acc, uint64 h)
+checksum_agg_init_physical(ChecksumAggregate *agg, ChecksumAlgo algo)
 {
-    acc->partial ^= hash_mix64(h);
-    acc->count++;
+    checksum_agg_init(agg, checksum_algo_is32(algo) ?
+                      CHECKSUM_AGG_XOR32 : CHECKSUM_AGG_XOR64);
 }
 
-/* logical_accum_add - fold one logical item into an accumulator */
+/* checksum_agg_init_logical - an aggregate for logical hashes of "algo" */
 static inline void
-logical_accum_add(ChecksumLogicalAccum *acc, uint32 h)
+checksum_agg_init_logical(ChecksumAggregate *agg, ChecksumAlgo algo)
 {
-    acc->sum += hash_mix64((uint64) h);
-    acc->count++;
+    checksum_agg_init(agg, checksum_algo_is32(algo) ?
+                      CHECKSUM_AGG_SUM32 : CHECKSUM_AGG_SUM64);
 }
 
-/* logical_accum_add64 - fold one 64-bit logical item into an accumulator */
+/*
+ * checksum_agg_add - fold one raw item hash into an aggregate
+ *
+ * 32-bit kinds use only the low 32 bits of "h".
+ */
 static inline void
-logical_accum_add64(ChecksumLogicalAccum64 *acc, uint64 h)
+checksum_agg_add(ChecksumAggregate *agg, uint64 h)
 {
-    acc->sum += hash_mix64(h);
-    acc->count++;
+    switch (agg->kind)
+    {
+        case CHECKSUM_AGG_XOR32:
+            agg->state ^= hash_mix32((uint32) h);
+            break;
+        case CHECKSUM_AGG_XOR64:
+            agg->state ^= hash_mix64(h);
+            break;
+        case CHECKSUM_AGG_SUM32:
+            agg->state += hash_mix64((uint64) (uint32) h);
+            break;
+        case CHECKSUM_AGG_SUM64:
+            agg->state += hash_mix64(h);
+            break;
+    }
+    agg->count++;
 }
 
-extern void checksum_accum_merge(ChecksumAccum *acc, uint64 partial,
-                                 uint64 count);
-extern uint32 checksum_accum_finalize(ChecksumAccum *acc);
-extern void checksum_accum64_merge(ChecksumAccum64 *acc, uint64 partial,
-                                   uint64 count);
-extern uint64 checksum_accum64_finalize(ChecksumAccum64 *acc);
-extern uint32 logical_accum_finalize(ChecksumLogicalAccum *acc);
-extern uint64 logical_accum_finalize64(ChecksumLogicalAccum64 *acc);
+/*
+ * checksum_agg_merge - fold in another participant's (state, count)
+ *
+ * "state" is already a combination of mixed hashes, so it is not re-mixed.
+ * Used to merge the fixed-size results of parallel workers and of separately
+ * aggregated parts.
+ */
+static inline void
+checksum_agg_merge(ChecksumAggregate *agg, uint64 state, uint64 count)
+{
+    if (agg->kind == CHECKSUM_AGG_XOR32 || agg->kind == CHECKSUM_AGG_XOR64)
+        agg->state ^= state;
+    else
+        agg->state += state;
+    agg->count += count;
+}
+
+extern uint64 checksum_agg_finalize(const ChecksumAggregate *agg);
 
 #endif /* PG_INTEGRITY_CHECKSUMS_HASH_H */

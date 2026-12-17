@@ -176,7 +176,7 @@ pg_sequence_logical_checksum_calc(Oid seqoid, ChecksumAlgo algo,
     SequenceState state;
     StringInfoData buf;
     uint64      item;
-    uint64      result;
+    ChecksumAggregate agg;
 
     *is_null = false;
 
@@ -228,29 +228,17 @@ pg_sequence_logical_checksum_calc(Oid seqoid, ChecksumAlgo algo,
     relation_close(rel, AccessShareLock);
 
     /*
-     * Fold the single item through the logical accumulator, like a one-row
+     * Fold the single item through a logical aggregate, like a one-row
      * table, so the result gets the same finalizer (and never collides with
      * the values reserved for NULL).
      */
     item = hash_bytes_algo(0, buf.data, buf.len, algo);
     pfree(buf.data);
 
-    if (checksum_algo_is32(algo))
-    {
-        ChecksumLogicalAccum acc = {0, 0};
+    checksum_agg_init_logical(&agg, algo);
+    checksum_agg_add(&agg, item);
 
-        logical_accum_add(&acc, (uint32) item);
-        result = logical_accum_finalize(&acc);
-    }
-    else
-    {
-        ChecksumLogicalAccum64 acc = {0, 0};
-
-        logical_accum_add64(&acc, item);
-        result = logical_accum_finalize64(&acc);
-    }
-
-    return result;
+    return checksum_agg_finalize(&agg);
 }
 
 /*

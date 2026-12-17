@@ -156,19 +156,6 @@ logical_hash_uint32_le(uint64 h, uint32 value, ChecksumAlgo algo)
 }
 
 /* Network byte order (big-endian) helpers matching pq_sendintNN(). */
-static inline uint64
-logical_hash_be32(uint64 h, uint32 value, ChecksumAlgo algo)
-{
-    unsigned char bytes[4];
-
-    bytes[0] = (unsigned char) (value >> 24);
-    bytes[1] = (unsigned char) (value >> 16);
-    bytes[2] = (unsigned char) (value >> 8);
-    bytes[3] = (unsigned char) value;
-
-    return hash_bytes_algo(h, bytes, sizeof(bytes), algo);
-}
-
 static inline void
 put_be32(unsigned char *bytes, uint32 value)
 {
@@ -181,6 +168,16 @@ put_be64(unsigned char *bytes, uint64 value)
 {
     for (int i = 0; i < 8; i++)
         bytes[i] = (unsigned char) (value >> (56 - 8 * i));
+}
+
+static inline uint64
+logical_hash_be32(uint64 h, uint32 value, ChecksumAlgo algo)
+{
+    unsigned char bytes[4];
+
+    put_be32(bytes, value);
+
+    return hash_bytes_algo(h, bytes, sizeof(bytes), algo);
 }
 
 static inline uint64
@@ -929,7 +926,8 @@ logical_hash_array(Datum value, int depth, ChecksumAlgo algo)
 }
 
 static uint64
-logical_hash_composite(Datum value, Oid typid, int32 typmod, int depth, ChecksumAlgo algo)
+logical_hash_composite(Datum value, Oid typid, int32 typmod, int depth,
+                       ChecksumAlgo algo)
 {
     HeapTupleHeader rec = DatumGetHeapTupleHeader(value);
     Oid         tupType = typid;
@@ -1187,47 +1185,28 @@ logical_hash_datum_algo(Datum value, bool isnull, Oid typid,
      * Treat them as arrays and take the actual element type from the value's
      * array header.
      *
-     * The structural cases below are mutually exclusive in practice; the
-     * historical encoding nevertheless tests each of them in turn, and that
-     * is kept so the result cannot change.
+     * The structural cases are mutually exclusive: composite, record, range
+     * and multirange types have no element type, and arrays are base or
+     * pseudo types.
      */
-    if (OidIsValid(elemtype) ||
-        typid == ANYARRAYOID
+    if (OidIsValid(elemtype) || typid == ANYARRAYOID
 #if PG_VERSION_NUM >= 140000
         || typid == ANYCOMPATIBLEARRAYOID
 #endif
-        ||
-        typtype == TYPTYPE_COMPOSITE || typid == RECORDOID ||
-        typtype == TYPTYPE_RANGE
-#if PG_VERSION_NUM >= 140000
-        || typtype == TYPTYPE_MULTIRANGE
-#endif
         )
-    {
-        if (OidIsValid(elemtype) ||
-            typid == ANYARRAYOID
+        h = combine_hash(h, logical_hash_array(value, depth, algo), algo);
+    else if (typtype == TYPTYPE_COMPOSITE || typid == RECORDOID)
+        h = combine_hash(h,
+                         logical_hash_composite(value, typid, typmod, depth,
+                                                algo), algo);
+    else if (typtype == TYPTYPE_RANGE)
+        h = combine_hash(h, logical_hash_range(value, typid, depth, algo),
+                         algo);
 #if PG_VERSION_NUM >= 140000
-            || typid == ANYCOMPATIBLEARRAYOID
+    else if (typtype == TYPTYPE_MULTIRANGE)
+        h = combine_hash(h, logical_hash_multirange(value, typid, depth, algo),
+                         algo);
 #endif
-            )
-            h = combine_hash(h, logical_hash_array(value, depth, algo), algo);
-
-        if (typtype == TYPTYPE_COMPOSITE || typid == RECORDOID)
-            h = combine_hash(h,
-                             logical_hash_composite(value, typid, typmod,
-                                                    depth, algo), algo);
-
-        if (typtype == TYPTYPE_RANGE)
-            h = combine_hash(h, logical_hash_range(value, typid, depth, algo),
-                             algo);
-
-#if PG_VERSION_NUM >= 140000
-        if (typtype == TYPTYPE_MULTIRANGE)
-            h = combine_hash(h,
-                             logical_hash_multirange(value, typid, depth, algo),
-                             algo);
-#endif
-    }
     else if (typid == NUMERICOID)
     {
         Numeric     num = DatumGetNumeric(value);

@@ -84,31 +84,28 @@ extern void scan_visible_tuples(Relation rel, ChecksumBlockSource *src,
                                 TupleVisitor visitor, void *arg);
 
 /*
- * The block-range scans fold into the accumulator that matches the width of
- * "algo" (acc32 for 32-bit algorithms, acc64 otherwise); the other one is
- * not touched and may be NULL.
+ * The block-range scans hash with "algo" and fold every item into "agg",
+ * whose kind the caller chose (see checksum_agg_init_physical() and
+ * checksum_agg_init_logical()).
  */
 extern void scan_table_blocks_physical(Relation rel,
                                        ChecksumBlockSource *src,
                                        bool include_header,
                                        Snapshot snapshot, ChecksumAlgo algo,
-                                       ChecksumAccum *acc32,
-                                       ChecksumAccum64 *acc64,
+                                       ChecksumAggregate *agg,
                                        BufferAccessStrategy bstrategy);
 extern void scan_table_blocks_logical(Relation rel,
                                       ChecksumBlockSource *src,
                                       Snapshot snapshot,
                                       ChecksumAlgo algo,
-                                      ChecksumLogicalAccum *acc32,
-                                      ChecksumLogicalAccum64 *acc64,
+                                      ChecksumAggregate *agg,
                                       BufferAccessStrategy bstrategy,
                                       TupleDesc order_desc);
 extern void scan_index_blocks_physical(Relation idxRel,
                                        ChecksumBlockSource *src,
                                        bool is_brin,
                                        ChecksumAlgo algo,
-                                       ChecksumAccum *acc32,
-                                       ChecksumAccum64 *acc64,
+                                       ChecksumAggregate *agg,
                                        BufferAccessStrategy bstrategy);
 
 #endif /* PG_INTEGRITY_CHECKSUMS_SCAN_H */

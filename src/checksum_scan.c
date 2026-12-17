@@ -3,10 +3,8 @@
  * checksum_scan.c
  *    Serial block-range scans shared by serial and parallel execution
  *
- * Every scan exists in a 32-bit and a 64-bit flavor.  Both flavors share one
- * implementation that is parameterized by ChecksumAlgo; the public
- * scan_*_blocks_*() and scan_*_blocks_*64() functions are thin wrappers that
- * keep the accumulator types of their callers.
+ * Each scan hashes with the ChecksumAlgo it is given and folds the hashes
+ * into the caller's ChecksumAggregate, whose kind the caller chose.
  *
  *-------------------------------------------------------------------------
  */
@@ -379,13 +377,12 @@ scan_visible_tuples(Relation rel, ChecksumBlockSource *src,
         pfree(visible);
 }
 
-/* State of a physical heap scan; only the accumulator for "algo" is used. */
+/* State of a physical heap scan. */
 typedef struct PhysicalVisitorState
 {
     bool        include_header;
     ChecksumAlgo algo;
-    ChecksumAccum *acc32;
-    ChecksumAccum64 *acc64;
+    ChecksumAggregate *agg;
 } PhysicalVisitorState;
 
 static void
@@ -404,10 +401,7 @@ physical_tuple_visitor(Relation rel, Page page, BlockNumber blkno,
     if (tuple_checksum == 0)
         return;
 
-    if (checksum_algo_is32(state->algo))
-        checksum_accum_add(state->acc32, (uint32) tuple_checksum);
-    else
-        checksum_accum64_add(state->acc64, tuple_checksum);
+    checksum_agg_add(state->agg, tuple_checksum);
 }
 
 /*
@@ -416,23 +410,21 @@ physical_tuple_visitor(Relation rel, Page page, BlockNumber blkno,
 void
 scan_table_blocks_physical(Relation rel, ChecksumBlockSource *src,
                            bool include_header, Snapshot snapshot,
-                           ChecksumAlgo algo, ChecksumAccum *acc32,
-                           ChecksumAccum64 *acc64,
+                           ChecksumAlgo algo, ChecksumAggregate *agg,
                            BufferAccessStrategy bstrategy)
 {
-    PhysicalVisitorState state = {include_header, algo, acc32, acc64};
+    PhysicalVisitorState state = {include_header, algo, agg};
 
     /* Reads xmax and the infomask, which concurrent backends change. */
     scan_visible_tuples(rel, src, snapshot, bstrategy, true,
                         physical_tuple_visitor, &state);
 }
 
-/* State of a logical heap scan; only the accumulator for "algo" is used. */
+/* State of a logical heap scan. */
 typedef struct LogicalVisitorState
 {
     ChecksumAlgo algo;
-    ChecksumLogicalAccum *acc32;
-    ChecksumLogicalAccum64 *acc64;
+    ChecksumAggregate *agg;
     LogicalRowHasher hasher;
 } LogicalVisitorState;
 
@@ -445,10 +437,7 @@ logical_tuple_visitor(Relation rel, Page page, BlockNumber blkno,
 
     tuple_checksum = logical_row_hash(&state->hasher, tuple, state->algo);
 
-    if (checksum_algo_is32(state->algo))
-        logical_accum_add(state->acc32, (uint32) tuple_checksum);
-    else
-        logical_accum_add64(state->acc64, tuple_checksum);
+    checksum_agg_add(state->agg, tuple_checksum);
 }
 
 /*
@@ -457,16 +446,14 @@ logical_tuple_visitor(Relation rel, Page page, BlockNumber blkno,
 void
 scan_table_blocks_logical(Relation rel, ChecksumBlockSource *src,
                           Snapshot snapshot, ChecksumAlgo algo,
-                          ChecksumLogicalAccum *acc32,
-                          ChecksumLogicalAccum64 *acc64,
+                          ChecksumAggregate *agg,
                           BufferAccessStrategy bstrategy,
                           TupleDesc order_desc)
 {
     LogicalVisitorState state;
 
     state.algo = algo;
-    state.acc32 = acc32;
-    state.acc64 = acc64;
+    state.agg = agg;
     logical_row_hasher_init(&state.hasher, RelationGetDescr(rel), order_desc);
 
     scan_visible_tuples(rel, src, snapshot, bstrategy, false,
@@ -554,14 +541,11 @@ index_page_hash(const char *masked, BlockNumber blkno, bool is_brin,
 
 /*
  * scan_index_blocks_physical - physical checksum over index blocks
- *
- * Only the accumulator that matches "algo" is used.
  */
 void
 scan_index_blocks_physical(Relation idxRel, ChecksumBlockSource *src,
-                           bool is_brin,
-                           ChecksumAlgo algo, ChecksumAccum *acc32,
-                           ChecksumAccum64 *acc64,
+                           bool is_brin, ChecksumAlgo algo,
+                           ChecksumAggregate *agg,
                            BufferAccessStrategy bstrategy)
 {
     ChecksumBlockReader reader;
@@ -583,10 +567,7 @@ scan_index_blocks_physical(Relation idxRel, ChecksumBlockSource *src,
 
         page_hash = index_page_hash(masked.data, blkno, is_brin, algo);
 
-        if (checksum_algo_is32(algo))
-            checksum_accum_add(acc32, (uint32) page_hash);
-        else
-            checksum_accum64_add(acc64, page_hash);
+        checksum_agg_add(agg, page_hash);
 
         if ((blkno & (SCAN_INTERRUPT_INTERVAL - 1)) == 0)
             CHECK_FOR_INTERRUPTS();

@@ -113,7 +113,7 @@ pg_data_checksum_algo(PG_FUNCTION_ARGS)
 {
     bytea      *data;
     int64       seed;
-    ChecksumAlgo         algorithm;
+    ChecksumAlgo algorithm;
 
     data = PG_GETARG_BYTEA_PP(0);
     seed = PG_GETARG_INT64(1);
@@ -136,7 +136,7 @@ pg_text_checksum_algo(PG_FUNCTION_ARGS)
 {
     text       *input_text;
     int64       seed;
-    ChecksumAlgo         algorithm;
+    ChecksumAlgo algorithm;
 
     input_text = PG_GETARG_TEXT_PP(0);
     seed = PG_GETARG_INT64(1);
@@ -199,100 +199,57 @@ pg_checksum_bigint(PG_FUNCTION_ARGS)
  */
 
 /*
- * checksum_accum_merge - merge another accumulator's partial result
+ * checksum_agg_finalize - convert an aggregate into the final checksum
  *
- * The supplied partial is expected to already be the XOR of mixed hashes,
- * so it is combined without re-mixing. Used by the leader to fold the
- * fixed-size results written by parallel workers.
- */
-void
-checksum_accum_merge(ChecksumAccum *acc, uint64 partial, uint64 count)
-{
-    acc->partial ^= (uint32) partial;
-    acc->count += count;
-}
-
-/*
- * checksum_accum_finalize - convert an accumulator into the final checksum
+ * A 32-bit kind returns a zero-extended 32-bit value.  Every kind maps an
+ * empty aggregate to the FNV offset basis of its width.  The finalization
+ * rules are part of stored baselines and must never change:
  *
- * Preserves the historical convention that an empty scan yields
- * FNV_BASIS_32 and guarantees that a non-empty scan never produces the
- * empty sentinel or zero.
- */
-uint32
-checksum_accum_finalize(ChecksumAccum *acc)
-{
-    if (acc->count == 0)
-        return FNV_BASIS_32;
-
-    if (acc->partial == 0 || acc->partial == FNV_BASIS_32)
-        return 0x7FFFFFFF;
-
-    return acc->partial;
-}
-
-/*
- * checksum_accum64_merge - merge another 64-bit accumulator's partial result
- */
-void
-checksum_accum64_merge(ChecksumAccum64 *acc, uint64 partial, uint64 count)
-{
-    acc->partial ^= partial;
-    acc->count += count;
-}
-
-/*
- * checksum_accum64_finalize - convert a 64-bit accumulator into the final value
- *
- * The number of items is folded in so that adding or removing relations
- * changes the result even in degenerate cases.
+ * XOR32: the XOR itself; a non-empty aggregate never yields the empty
+ *        sentinel or zero (both become 0x7FFFFFFF).
+ * XOR64: the XOR combined with the count, so adding or removing items
+ *        changes the result even in degenerate cases.
+ * SUM32, SUM64: the mixed sum XORed with the mixed count (folded to 32 bits
+ *        for SUM32); zero and the NULL marker are remapped.
  */
 uint64
-checksum_accum64_finalize(ChecksumAccum64 *acc)
-{
-    if (acc->count == 0)
-        return FNV_BASIS_64;
-
-    return combine_checksums_64(acc->partial, acc->count);
-}
-
-/*
- * logical_accum_finalize - fold an accumulator into a 32-bit checksum
- */
-uint32
-logical_accum_finalize(ChecksumLogicalAccum *acc)
+checksum_agg_finalize(const ChecksumAggregate *agg)
 {
     uint64      mixed;
     uint32      result;
 
-    if (acc->count == 0)
-        return FNV_BASIS_32;
+    switch (agg->kind)
+    {
+        case CHECKSUM_AGG_XOR32:
+            if (agg->count == 0)
+                return FNV_BASIS_32;
+            result = (uint32) agg->state;
+            if (result == 0 || result == FNV_BASIS_32)
+                return 0x7FFFFFFF;
+            return result;
 
-    mixed = hash_mix64(acc->sum) ^ hash_mix64(acc->count);
-    result = hash_mix32((uint32) mixed ^ (uint32) (mixed >> 32));
+        case CHECKSUM_AGG_XOR64:
+            if (agg->count == 0)
+                return FNV_BASIS_64;
+            return combine_checksums_64(agg->state, agg->count);
 
-    if (result == 0 || result == CHECKSUM_NULL)
-        result = hash_mix32(result ^ FNV_BASIS_32);
+        case CHECKSUM_AGG_SUM32:
+            if (agg->count == 0)
+                return FNV_BASIS_32;
+            mixed = hash_mix64(agg->state) ^ hash_mix64(agg->count);
+            result = hash_mix32((uint32) mixed ^ (uint32) (mixed >> 32));
+            if (result == 0 || result == CHECKSUM_NULL)
+                result = hash_mix32(result ^ FNV_BASIS_32);
+            return result;
 
-    return result;
+        case CHECKSUM_AGG_SUM64:
+            if (agg->count == 0)
+                return FNV_BASIS_64;
+            mixed = hash_mix64(agg->state) ^ hash_mix64(agg->count);
+            if (mixed == 0 || mixed == CHECKSUM_NULL_64)
+                mixed = hash_mix64(mixed ^ FNV_BASIS_64);
+            return mixed;
+    }
+
+    pg_unreachable();
 }
-
-/*
- * logical_accum_finalize64 - fold a 64-bit logical accumulator
- */
-uint64
-logical_accum_finalize64(ChecksumLogicalAccum64 *acc)
-{
-    uint64      mixed;
-
-    if (acc->count == 0)
-        return FNV_BASIS_64;
-
-    mixed = hash_mix64(acc->sum) ^ hash_mix64(acc->count);
-
-    if (mixed == 0 || mixed == CHECKSUM_NULL_64)
-        mixed = hash_mix64(mixed ^ FNV_BASIS_64);
-
-    return mixed;
-}
-

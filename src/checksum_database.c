@@ -63,6 +63,25 @@ typedef struct DatabaseRelations
     uint32      nnames;
 } DatabaseRelations;
 
+/*
+ * DatabaseScanOptions - which relations a database checksum covers, and how
+ *
+ * include_toast only applies to physical scans and include_sequences only
+ * to logical ones; filter, when not NULL, is a sorted array of nfilter
+ * relation OIDs to limit the scan to.
+ */
+typedef struct DatabaseScanOptions
+{
+    bool        physical;
+    bool        include_system;
+    bool        include_toast;
+    bool        include_indexes;
+    bool        include_sequences;
+    ChecksumAlgo algo;
+    const Oid  *filter;
+    int         nfilter;
+} DatabaseScanOptions;
+
 static int
 oid_cmp_local(const void *a, const void *b)
 {
@@ -82,48 +101,24 @@ relation_name_cmp(const void *a, const void *b)
 }
 
 /*
- * compute_database_checksum_internal - core database checksum calculation
+ * collect_database_items - the relations a database checksum covers
  *
- * Collects the relations of the database that the include_* flags and the
- * optional sorted OID filter select, as the statement snapshot sees them,
- * and folds their checksums into one order-independent aggregate, serially
- * or with parallel workers.  A relation without a usable checksum fails the
- * call in strict mode and is skipped (and counted) otherwise.
- *
- * EXECUTE on the SQL functions is revoked from PUBLIC; a role that was
- * granted it also needs SELECT on every relation it scans, which
- * compute_database_item() checks (superusers read everything).
- *
- * When "out" is not NULL the per-relation outcomes and names are returned
- * through it, for the set-returning functions.  The result is a digest of
- * the width of "algo" (physical checksums: always 64 bits).
+ * Scans pg_class with the statement snapshot and returns the relations that
+ * "opts" selects, in pg_class order, with *nitems_out set to their number.
+ * When "out" is not NULL, their names as the snapshot sees them are stored
+ * in it, sorted by OID.
  */
-static uint64
-compute_database_checksum_internal(bool physical, bool include_system,
-                                  bool include_toast, bool include_indexes,
-                                  bool include_sequences,
-                                  ChecksumAlgo algo, const Oid *filter,
-                                  int nfilter, DatabaseRelations *out)
+static ChecksumRelationItem *
+collect_database_items(const DatabaseScanOptions *opts, Snapshot snapshot,
+                       uint32 *nitems_out, DatabaseRelations *out)
 {
     Relation    pg_class_rel;
     SysScanDesc scan;
     HeapTuple   classTuple;
-    Snapshot    snapshot;
     ChecksumRelationItem *items;
-    ChecksumRelationItem *serial_items;
     uint32      nitems = 0;
     uint32      capacity = 64;
-    ChecksumAccum64 acc = {0, 0};
-    ChecksumLogicalAccum lacc = {0, 0};
-    ChecksumLogicalAccum64 lacc64 = {0, 0};
-    uint32      skipped = 0;
-    int         workers;
-    uint32      nserial = 0;
     Oid         infoschema_nsp;
-    bool        progress_started;
-
-    /* Use a consistent snapshot */
-    snapshot = pg_integrity_checksums_get_snapshot();
 
     /*
      * information_schema is created by initdb, like pg_catalog, and is not
@@ -135,7 +130,6 @@ compute_database_checksum_internal(bool physical, bool include_system,
      */
     infoschema_nsp = get_namespace_oid("information_schema", true);
 
-    /* Collect the matching relations first. */
     items = (ChecksumRelationItem *) palloc(capacity * sizeof(ChecksumRelationItem));
     if (out != NULL)
         out->names = (DatabaseRelationName *)
@@ -183,10 +177,10 @@ compute_database_checksum_internal(bool physical, bool include_system,
          */
         if (relnamespace == PG_TOAST_NAMESPACE)
         {
-            if (!physical || !include_toast)
+            if (!opts->physical || !opts->include_toast)
                 continue;
         }
-        else if (!include_system &&
+        else if (!opts->include_system &&
                  (relnamespace == PG_CATALOG_NAMESPACE ||
                   (OidIsValid(infoschema_nsp) && relnamespace == infoschema_nsp)))
             continue;
@@ -198,7 +192,7 @@ compute_database_checksum_internal(bool physical, bool include_system,
          */
         if (relkind == RELKIND_SEQUENCE)
         {
-            if (physical || !include_sequences)
+            if (opts->physical || !opts->include_sequences)
                 continue;
             if (classForm->relpersistence == RELPERSISTENCE_UNLOGGED &&
                 RecoveryInProgress())
@@ -211,12 +205,13 @@ compute_database_checksum_internal(bool physical, bool include_system,
                  relkind != RELKIND_TOASTVALUE)
             continue;
 
-        if (!include_indexes && relkind == RELKIND_INDEX)
+        if (!opts->include_indexes && relkind == RELKIND_INDEX)
             continue;
 
         /* Optional relation list (sorted by the caller). */
-        if (filter != NULL &&
-            bsearch(&relid, filter, nfilter, sizeof(Oid), oid_cmp_local) == NULL)
+        if (opts->filter != NULL &&
+            bsearch(&relid, opts->filter, opts->nfilter, sizeof(Oid),
+                    oid_cmp_local) == NULL)
             continue;
 
         if (nitems >= capacity)
@@ -268,6 +263,48 @@ compute_database_checksum_internal(bool physical, bool include_system,
                   relation_name_cmp);
     }
 
+    *nitems_out = nitems;
+    return items;
+}
+
+/*
+ * compute_database_checksum_internal - core database checksum calculation
+ *
+ * Collects the relations of the database that "opts" selects, as the
+ * statement snapshot sees them, and folds their checksums into one
+ * order-independent aggregate, serially or with parallel workers.  A
+ * relation without a usable checksum fails the call in strict mode and is
+ * skipped (and counted) otherwise.
+ *
+ * EXECUTE on the SQL functions is revoked from PUBLIC; a role that was
+ * granted it also needs SELECT on every relation it scans, which
+ * compute_database_item() checks (superusers read everything).
+ *
+ * When "out" is not NULL the per-relation outcomes and names are returned
+ * through it, for the set-returning functions.  The result is a digest of
+ * the width of opts->algo (physical checksums: always 64 bits).
+ */
+static uint64
+compute_database_checksum_internal(const DatabaseScanOptions *opts,
+                                   DatabaseRelations *out)
+{
+    ChecksumRelationItem *items;
+    ChecksumRelationItem *serial_items;
+    uint32      nitems;
+    ChecksumAggregate agg;
+    uint32      skipped = 0;
+    int         workers;
+    uint32      nserial = 0;
+    bool        progress_started;
+
+    if (opts->physical)
+        checksum_agg_init(&agg, CHECKSUM_AGG_XOR64);
+    else
+        checksum_agg_init_logical(&agg, opts->algo);
+
+    items = collect_database_items(opts, pg_integrity_checksums_get_snapshot(),
+                                   &nitems, out);
+
     progress_started = checksum_progress_begin_database(nitems);
 
     /* Indexes that a parallel scan must leave to the leader; see below. */
@@ -285,14 +322,12 @@ compute_database_checksum_internal(bool physical, bool include_system,
      * grouping would give one participant a table together with all of its
      * indexes; there the per-relation split balances the work better.
      */
-    if (!physical && include_indexes && workers < 1)
+    if (!opts->physical && opts->include_indexes && workers < 1)
         group_database_items(items, nitems);
 
     if (workers < 1)
-        compute_database_items(items, 0, nitems, physical, algo, &acc,
-                               physical ? NULL : &lacc,
-                               (!physical && !checksum_algo_is32(algo)) ? &lacc64 : NULL,
-                               &skipped);
+        compute_database_items(items, 0, nitems, opts->physical, opts->algo,
+                               &agg, &skipped);
     else
     {
         /*
@@ -302,7 +337,7 @@ compute_database_checksum_internal(bool physical, bool include_system,
          * them afterwards, outside parallel mode.  The aggregate does not
          * depend on the order in which relations are folded in.
          */
-        if (!physical && include_indexes)
+        if (!opts->physical && opts->include_indexes)
         {
             uint32      nparallel = 0;
             uint32      i;
@@ -319,17 +354,14 @@ compute_database_checksum_internal(bool physical, bool include_system,
         }
 
         if (nitems > 0)
-            pg_integrity_checksums_parallel_scan_database(physical, items, nitems,
-                                                Min(workers, (int) nitems),
-                                                algo, &acc,
-                                                physical ? NULL : &lacc,
-                                                (!physical && !checksum_algo_is32(algo)) ? &lacc64 : NULL,
-                                                &skipped);
+            pg_integrity_checksums_parallel_scan_database(opts->physical,
+                                                          items, nitems,
+                                                          Min(workers, (int) nitems),
+                                                          opts->algo, &agg,
+                                                          &skipped);
 
-        compute_database_items(serial_items, 0, nserial, physical, algo, &acc,
-                               physical ? NULL : &lacc,
-                               (!physical && !checksum_algo_is32(algo)) ? &lacc64 : NULL,
-                               &skipped);
+        compute_database_items(serial_items, 0, nserial, opts->physical,
+                               opts->algo, &agg, &skipped);
     }
 
     if (out != NULL)
@@ -360,13 +392,7 @@ compute_database_checksum_internal(bool physical, bool include_system,
                 (errmsg("database checksum skipped %u relation(s)", skipped),
                  errhint("Set pg_integrity_checksums.strict = on to fail with the reason for the first skipped relation, or inspect the server log.")));
 
-    if (physical)
-        return checksum_accum64_finalize(&acc);
-
-    if (!checksum_algo_is32(algo))
-        return logical_accum_finalize64(&lacc64);
-
-    return (uint64) logical_accum_finalize(&lacc);
+    return checksum_agg_finalize(&agg);
 }
 
 /*
@@ -386,23 +412,18 @@ PG_FUNCTION_INFO_V1(pg_database_physical_checksum);
 Datum
 pg_database_physical_checksum(PG_FUNCTION_ARGS)
 {
-    bool        include_system = false;
-    bool        include_toast = false;
-    uint64      db_checksum;
+    DatabaseScanOptions opts = {
+        .physical = true,
+        .include_indexes = true,
+        .algo = CHECKSUM_ALGO_FNV32
+    };
 
-    /* Parse optional parameters */
     if (PG_NARGS() >= 1)
-        include_system = PG_GETARG_BOOL(0);
+        opts.include_system = PG_GETARG_BOOL(0);
     if (PG_NARGS() >= 2)
-        include_toast = PG_GETARG_BOOL(1);
+        opts.include_toast = PG_GETARG_BOOL(1);
 
-    /* Compute physical database checksum */
-    db_checksum = compute_database_checksum_internal(true, include_system,
-                                                     include_toast, true, false,
-                                                     CHECKSUM_ALGO_FNV32, NULL, 0,
-                                                     NULL);
-
-    PG_RETURN_INT64((int64)db_checksum);
+    PG_RETURN_INT64((int64) compute_database_checksum_internal(&opts, NULL));
 }
 
 /*
@@ -417,31 +438,24 @@ PG_FUNCTION_INFO_V1(pg_database_logical_checksum);
 Datum
 pg_database_logical_checksum(PG_FUNCTION_ARGS)
 {
-    bool        include_system = false;
-    bool        include_indexes = true;
-    bool        include_sequences = false;
-    uint64      db_checksum;
+    DatabaseScanOptions opts = {
+        .include_indexes = true,
+        .algo = CHECKSUM_ALGO_FNV32
+    };
 
     /*
-     * Parse optional parameters.  The SQL definition before 2.10.0 has no
+     * The optional parameters.  The SQL definition before 2.10.0 has no
      * include_sequences argument: until ALTER EXTENSION UPDATE it keeps
      * leaving sequences out, so the values it returns do not change.
      */
     if (PG_NARGS() >= 1)
-        include_system = PG_GETARG_BOOL(0);
+        opts.include_system = PG_GETARG_BOOL(0);
     if (PG_NARGS() >= 2)
-        include_indexes = PG_GETARG_BOOL(1);
+        opts.include_indexes = PG_GETARG_BOOL(1);
     if (PG_NARGS() >= 3)
-        include_sequences = PG_GETARG_BOOL(2);
+        opts.include_sequences = PG_GETARG_BOOL(2);
 
-    /* Compute logical database checksum */
-    db_checksum = compute_database_checksum_internal(false, include_system,
-                                                     false, include_indexes,
-                                                     include_sequences,
-                                                     CHECKSUM_ALGO_FNV32, NULL, 0,
-                                                     NULL);
-
-    PG_RETURN_INT64((int64)db_checksum);
+    PG_RETURN_INT64((int64) compute_database_checksum_internal(&opts, NULL));
 }
 
 /*
@@ -452,27 +466,24 @@ PG_FUNCTION_INFO_V1(pg_database_logical_checksum_algo);
 Datum
 pg_database_logical_checksum_algo(PG_FUNCTION_ARGS)
 {
-    bool        include_system = false;
-    bool        include_indexes = true;
-    bool        include_sequences = false;
-    ChecksumAlgo         algorithm;
+    DatabaseScanOptions opts = {
+        .include_indexes = true
+    };
     uint64      db_checksum;
 
     if (PG_NARGS() >= 1)
-        include_system = PG_GETARG_BOOL(0);
+        opts.include_system = PG_GETARG_BOOL(0);
     if (PG_NARGS() >= 2)
-        include_indexes = PG_GETARG_BOOL(1);
-    algorithm = checksum_algorithm(PG_GETARG_TEXT_PP(2));
+        opts.include_indexes = PG_GETARG_BOOL(1);
+    opts.algo = checksum_algorithm(PG_GETARG_TEXT_PP(2));
     /* No such argument before 2.10.0; see pg_database_logical_checksum(). */
     if (PG_NARGS() >= 4)
-        include_sequences = PG_GETARG_BOOL(3);
+        opts.include_sequences = PG_GETARG_BOOL(3);
 
-    db_checksum = compute_database_checksum_internal(false, include_system,
-                                                     false, include_indexes,
-                                                     include_sequences,
-                                                     algorithm, NULL, 0, NULL);
+    db_checksum = compute_database_checksum_internal(&opts, NULL);
 
-    PG_RETURN_BYTEA_P(checksum_bytea(db_checksum, checksum_algo_len(algorithm)));
+    PG_RETURN_BYTEA_P(checksum_bytea(db_checksum,
+                                     checksum_algo_len(opts.algo)));
 }
 
 /*
@@ -483,22 +494,20 @@ PG_FUNCTION_INFO_V1(pg_database_physical_checksum_algo);
 Datum
 pg_database_physical_checksum_algo(PG_FUNCTION_ARGS)
 {
-    bool        include_system = false;
-    bool        include_toast = false;
-    ChecksumAlgo         algorithm;
-    uint64      db_checksum;
+    DatabaseScanOptions opts = {
+        .physical = true,
+        .include_indexes = true
+    };
 
     if (PG_NARGS() >= 1)
-        include_system = PG_GETARG_BOOL(0);
+        opts.include_system = PG_GETARG_BOOL(0);
     if (PG_NARGS() >= 2)
-        include_toast = PG_GETARG_BOOL(1);
-    algorithm = checksum_algorithm(PG_GETARG_TEXT_PP(2));
+        opts.include_toast = PG_GETARG_BOOL(1);
+    opts.algo = checksum_algorithm(PG_GETARG_TEXT_PP(2));
 
-    db_checksum = compute_database_checksum_internal(true, include_system,
-                                                     include_toast, true, false,
-                                                     algorithm, NULL, 0, NULL);
-
-    PG_RETURN_BYTEA_P(checksum_bytea(db_checksum, 8));
+    PG_RETURN_BYTEA_P(checksum_bytea(compute_database_checksum_internal(&opts,
+                                                                        NULL),
+                                     8));
 }
 
 /*-------------------------------------------------------------------------
@@ -537,7 +546,7 @@ database_checksum_row_cmp(const void *a, const void *b)
  * The same width as the per-relation function with an algorithm argument
  * returns for the relation, so the value can be compared with it directly:
  * physical table (and TOAST) checksums are always 8 bytes, everything else
- * is 4 bytes for fnv32 and 8 bytes for fnv64.
+ * is 4 bytes for a 32-bit algorithm and 8 bytes for a 64-bit one.
  */
 static int
 relation_checksum_width(char relkind, bool physical, ChecksumAlgo algo)
@@ -571,6 +580,7 @@ database_checksums_srf(FunctionCallInfo fcinfo, bool physical)
     ChecksumAlgo algo;
     Oid        *filter = NULL;
     int         nfilter = 0;
+    DatabaseScanOptions opts;
     DatabaseRelations rels;
     DatabaseChecksumRow *rows;
     uint32      nrows = 0;
@@ -630,12 +640,17 @@ database_checksums_srf(FunctionCallInfo fcinfo, bool physical)
     rsinfo->setDesc = tupdesc;
     MemoryContextSwitchTo(oldcontext);
 
+    opts.physical = physical;
+    opts.include_system = include_system;
+    opts.include_toast = physical ? include_flag : false;
+    opts.include_indexes = physical ? true : include_flag;
+    opts.include_sequences = include_sequences;
+    opts.algo = algo;
+    opts.filter = filter;
+    opts.nfilter = nfilter;
+
     memset(&rels, 0, sizeof(rels));
-    (void) compute_database_checksum_internal(physical, include_system,
-                                              physical ? include_flag : false,
-                                              physical ? true : include_flag,
-                                              include_sequences,
-                                              algo, filter, nfilter, &rels);
+    (void) compute_database_checksum_internal(&opts, &rels);
 
     /* Rows in name order; relations dropped during the scan are left out. */
     rows = (DatabaseChecksumRow *) palloc(sizeof(DatabaseChecksumRow) *

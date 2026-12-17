@@ -69,37 +69,9 @@
 /* 64-bit counterpart used by the generic FNV-1a 64-bit path. */
 #define CHECKSUM_NULL_64 UINT64CONST(18446744073709551615)
 
-/* Function declarations - Public SQL-callable functions */
-extern Datum pg_page_checksum(PG_FUNCTION_ARGS);
-extern Datum pg_page_checksum_status(PG_FUNCTION_ARGS);
-extern Datum pg_relation_page_checksum_status(PG_FUNCTION_ARGS);
-extern Datum pg_cell_checksum(PG_FUNCTION_ARGS);
-extern Datum pg_tuple_physical_checksum(PG_FUNCTION_ARGS);
-extern Datum pg_tuple_logical_checksum(PG_FUNCTION_ARGS);
-extern Datum pg_table_physical_checksum(PG_FUNCTION_ARGS);
-extern Datum pg_table_logical_checksum(PG_FUNCTION_ARGS);
-extern Datum pg_index_physical_checksum(PG_FUNCTION_ARGS);
-extern Datum pg_index_logical_checksum(PG_FUNCTION_ARGS);
-extern Datum pg_database_physical_checksum(PG_FUNCTION_ARGS);
-extern Datum pg_database_logical_checksum(PG_FUNCTION_ARGS);
-extern Datum pg_data_checksum(PG_FUNCTION_ARGS);
-extern Datum pg_text_checksum(PG_FUNCTION_ARGS);
-
 /*
- * Generic algorithm overloads.  Each accepts an algorithm name as a text
- * argument: "fnv32", "fnv64", "crc32c" or "xxh3" (see checksum_algorithm()).
+ * The SQL-callable functions are declared by their PG_FUNCTION_INFO_V1()
+ * in the module that defines them; no other module calls them directly.
  */
-extern Datum pg_data_checksum_algo(PG_FUNCTION_ARGS);
-extern Datum pg_text_checksum_algo(PG_FUNCTION_ARGS);
-extern Datum pg_cell_checksum_algo(PG_FUNCTION_ARGS);
-extern Datum pg_tuple_physical_checksum_algo(PG_FUNCTION_ARGS);
-extern Datum pg_tuple_logical_checksum_algo(PG_FUNCTION_ARGS);
-extern Datum pg_table_physical_checksum_algo(PG_FUNCTION_ARGS);
-extern Datum pg_table_logical_checksum_algo(PG_FUNCTION_ARGS);
-extern Datum pg_index_physical_checksum_algo(PG_FUNCTION_ARGS);
-extern Datum pg_index_logical_checksum_algo(PG_FUNCTION_ARGS);
-extern Datum pg_database_physical_checksum_algo(PG_FUNCTION_ARGS);
-extern Datum pg_database_logical_checksum_algo(PG_FUNCTION_ARGS);
-extern Datum pg_checksum_bigint(PG_FUNCTION_ARGS);
 
 #endif /* PG_INTEGRITY_CHECKSUMS_H */

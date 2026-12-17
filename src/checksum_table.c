@@ -3,10 +3,8 @@
  * checksum_table.c
  *    Physical and logical table checksums, including partitions
  *
- * Every checksum exists in a 32-bit and a 64-bit flavor.  Both flavors share
- * one implementation that is parameterized by ChecksumAlgo; the *_calc() and
- * *_calc64() functions are thin wrappers that keep the result types of their
- * callers.
+ * Every checksum is computed for one ChecksumAlgo by the *_calc() functions,
+ * which the SQL functions here and the database scan share.
  *
  *-------------------------------------------------------------------------
  */
@@ -29,18 +27,9 @@
 #include "checksum_scan.h"
 #include "checksum_relation.h"
 
-static uint64 pg_table_physical_checksum_common(Oid reloid,
-                                                bool include_header,
-                                                bool check_privileges,
-                                                ChecksumAlgo algo);
-static uint64 pg_table_logical_checksum_common(Oid reloid,
-                                               bool check_privileges,
-                                               ChecksumAlgo algo,
-                                               bool *is_null);
 static void pg_table_logical_checksum_accum(Oid reloid, bool check_privileges,
                                             ChecksumAlgo algo,
-                                            ChecksumLogicalAccum *acc32,
-                                            ChecksumLogicalAccum64 *acc64,
+                                            ChecksumAggregate *agg,
                                             bool *is_null,
                                             TupleDesc order_desc);
 
@@ -170,7 +159,7 @@ pg_table_physical_checksum_algo(PG_FUNCTION_ARGS)
     include_header = PG_GETARG_BOOL(1);
     algorithm = checksum_algorithm(PG_GETARG_TEXT_PP(2));
 
-    result = pg_table_physical_checksum_common(reloid, include_header, true,
+    result = pg_table_physical_checksum_calc(reloid, include_header, true,
                                                algorithm);
 
     PG_RETURN_BYTEA_P(checksum_bytea(result, 8));
@@ -195,28 +184,30 @@ physical_aggregate32_nonzero(uint32 aggregate, Oid reloid)
 }
 
 /*
- * pg_table_physical_checksum_common - physical table checksum for one algo
+ * pg_table_physical_checksum_calc - physical table checksum for one algo
  *
  * check_privileges is false for leaf partitions reached through a
  * partitioned table: PostgreSQL checks the privilege on the parent when a
  * partitioned table is queried, and requiring SELECT on every partition
  * would reject perfectly valid calls.
  *
- * For fnv32 the result of a table packs the 32-bit aggregate (upper half)
- * with the relation OID (lower half); for fnv64 it is a 64-bit digest.  A
- * partitioned table is a 64-bit digest of its leaf checksums in both cases.
+ * For a 32-bit algorithm the result of a table packs the 32-bit aggregate
+ * (upper half) with the relation OID (lower half); for a 64-bit one it is a
+ * 64-bit digest.  A partitioned table is a 64-bit digest of its leaf
+ * checksums in both cases.
  */
-static uint64
-pg_table_physical_checksum_common(Oid reloid, bool include_header,
-                                  bool check_privileges, ChecksumAlgo algo)
+uint64
+pg_table_physical_checksum_calc(Oid reloid, bool include_header,
+                                bool check_privileges, ChecksumAlgo algo)
 {
     Relation    rel;
-    ChecksumAccum acc32 = {0, 0};
-    ChecksumAccum64 acc64 = {0, 0};
+    ChecksumAggregate agg;
     uint64      aggregate;
     uint64      relation_hash;
     BlockNumber nblocks;
     int         workers;
+
+    checksum_agg_init_physical(&agg, algo);
 
     rel = relation_open(reloid, AccessShareLock);
 
@@ -233,26 +224,27 @@ pg_table_physical_checksum_common(Oid reloid, bool include_header,
     if (rel->rd_rel->relkind == RELKIND_PARTITIONED_TABLE)
     {
         List       *parts = pg_integrity_checksums_leaf_partitions(reloid);
-        ChecksumAccum64 pacc = {0, 0};
+        ChecksumAggregate pacc;
         ListCell   *lc;
 
+        checksum_agg_init(&pacc, CHECKSUM_AGG_XOR64);
         foreach(lc, parts)
         {
             Oid         partoid = lfirst_oid(lc);
             uint64      part_checksum;
 
-            part_checksum = pg_table_physical_checksum_common(partoid,
+            part_checksum = pg_table_physical_checksum_calc(partoid,
                                                               include_header,
                                                               false, algo);
-            checksum_accum64_add(&pacc,
-                                 combine_checksums_64(part_checksum,
-                                                      (uint64) partoid));
+            checksum_agg_add(&pacc,
+                             combine_checksums_64(part_checksum,
+                                                  (uint64) partoid));
         }
 
         list_free(parts);
         relation_close(rel, AccessShareLock);
 
-        aggregate = checksum_accum64_finalize(&pacc);
+        aggregate = checksum_agg_finalize(&pacc);
         return combine_checksums_64(aggregate, (uint64) reloid);
     }
 
@@ -268,7 +260,7 @@ pg_table_physical_checksum_common(Oid reloid, bool include_header,
 
         nblocks = RelationGetNumberOfBlocks(rel);
 
-        scan_relation_raw_pages(rel, 0, nblocks, algo, &acc32, &acc64);
+        scan_relation_raw_pages(rel, 0, nblocks, algo, &agg);
 
         relation_close(rel, AccessShareLock);
 
@@ -276,7 +268,7 @@ pg_table_physical_checksum_common(Oid reloid, bool include_header,
         {
             uint32      aggregate32;
 
-            aggregate32 = physical_aggregate32_nonzero(checksum_accum_finalize(&acc32),
+            aggregate32 = physical_aggregate32_nonzero((uint32) checksum_agg_finalize(&agg),
                                                        reloid);
             aggregate32 = combine_checksums(aggregate32,
                                             (uint32) relfilenumber);
@@ -285,7 +277,7 @@ pg_table_physical_checksum_common(Oid reloid, bool include_header,
             return ((uint64) aggregate32 << 32) | reloid;
         }
 
-        aggregate = checksum_accum64_finalize(&acc64);
+        aggregate = checksum_agg_finalize(&agg);
         aggregate = combine_checksums_64(aggregate, (uint64) reloid);
         aggregate = combine_checksums_64(aggregate, relfilenumber);
         return combine_checksums_64(aggregate, tablespace);
@@ -318,14 +310,14 @@ pg_table_physical_checksum_common(Oid reloid, bool include_header,
 
         checksum_block_source_range(&src, 0, nblocks);
         scan_table_blocks_physical(rel, &src, include_header,
-                                   snapshot, algo, &acc32, &acc64, bstrategy);
+                                   snapshot, algo, &agg, bstrategy);
         FreeAccessStrategy(bstrategy);
     }
     else
         pg_integrity_checksums_parallel_scan_blocks(CHECKSUM_TASK_TABLE_PHYSICAL,
                                                     reloid, include_header,
                                                     nblocks, workers, algo,
-                                                    &acc32, NULL, &acc64, NULL);
+                                                    &agg);
 
     relation_close(rel, AccessShareLock);
 
@@ -333,7 +325,7 @@ pg_table_physical_checksum_common(Oid reloid, bool include_header,
     {
         uint32      aggregate32;
 
-        aggregate32 = combine_checksums(checksum_accum_finalize(&acc32),
+        aggregate32 = combine_checksums((uint32) checksum_agg_finalize(&agg),
                                         (uint32) relation_hash);
         aggregate32 = physical_aggregate32_nonzero(aggregate32, reloid);
 
@@ -341,20 +333,9 @@ pg_table_physical_checksum_common(Oid reloid, bool include_header,
         return ((uint64) aggregate32 << 32) | reloid;
     }
 
-    aggregate = checksum_accum64_finalize(&acc64);
+    aggregate = checksum_agg_finalize(&agg);
     aggregate = combine_checksums_64(aggregate, relation_hash);
     return combine_checksums_64(aggregate, (uint64) reloid);
-}
-
-/*
- * pg_table_physical_checksum_calc - physical table checksum for one algo
- */
-uint64
-pg_table_physical_checksum_calc(Oid reloid, bool include_header,
-                                bool check_privileges, ChecksumAlgo algo)
-{
-    return pg_table_physical_checksum_common(reloid, include_header,
-                                             check_privileges, algo);
 }
 
 /*
@@ -403,7 +384,7 @@ pg_table_logical_checksum_algo(PG_FUNCTION_ARGS)
     reloid = PG_GETARG_OID(0);
     algorithm = checksum_algorithm(PG_GETARG_TEXT_PP(1));
 
-    result = pg_table_logical_checksum_common(reloid, true, algorithm,
+    result = pg_table_logical_checksum_calc(reloid, true, algorithm,
                                               &is_null);
     if (is_null)
         PG_RETURN_NULL();
@@ -416,19 +397,17 @@ pg_table_logical_checksum_algo(PG_FUNCTION_ARGS)
  * pg_table_logical_checksum_accum - accumulate canonical logical rows
  *
  * There is no primary key requirement and no relation OID in the result.
- * Partitioned tables accumulate all leaf rows into the same accumulator, so
+ * Partitioned tables accumulate all leaf rows into the same aggregate, so
  * the result does not depend on how the table is partitioned.  The
- * accumulator is commutative, so the parallel and serial paths produce the
- * same checksum.  Only the accumulator that matches "algo" is used.
+ * aggregate is commutative, so the parallel and serial paths produce the
+ * same checksum.  "agg" is a logical aggregate for "algo".
  *
  * *is_null is set for TOAST relations, whose content is covered through the
  * parent table.
  */
 static void
 pg_table_logical_checksum_accum(Oid reloid, bool check_privileges,
-                                ChecksumAlgo algo,
-                                ChecksumLogicalAccum *acc32,
-                                ChecksumLogicalAccum64 *acc64,
+                                ChecksumAlgo algo, ChecksumAggregate *agg,
                                 bool *is_null, TupleDesc order_desc)
 {
     Relation    rel;
@@ -465,7 +444,7 @@ pg_table_logical_checksum_accum(Oid reloid, bool check_privileges,
             Oid         partoid = lfirst_oid(lc);
             bool        part_null = false;
 
-            pg_table_logical_checksum_accum(partoid, false, algo, acc32, acc64,
+            pg_table_logical_checksum_accum(partoid, false, algo, agg,
                                             &part_null,
                                             order_desc ? order_desc :
                                             RelationGetDescr(rel));
@@ -505,50 +484,35 @@ pg_table_logical_checksum_accum(Oid reloid, bool check_privileges,
         ChecksumBlockSource src;
 
         checksum_block_source_range(&src, 0, nblocks);
-        scan_table_blocks_logical(rel, &src, snapshot, algo, acc32,
-                                  acc64, bstrategy, order_desc);
+        scan_table_blocks_logical(rel, &src, snapshot, algo, agg,
+                                  bstrategy, order_desc);
         FreeAccessStrategy(bstrategy);
     }
     else
         pg_integrity_checksums_parallel_scan_blocks(CHECKSUM_TASK_TABLE_LOGICAL,
                                                     reloid, false, nblocks,
-                                                    workers, algo, NULL, acc32,
-                                                    NULL, acc64);
+                                                    workers, algo, agg);
 
     relation_close(rel, AccessShareLock);
 }
 
 /*
- * pg_table_logical_checksum_common - logical table checksum for one algo
+ * pg_table_logical_checksum_calc - logical table checksum for one algo
  *
  * Sets *is_null when the checksum is undefined (a TOAST relation).
- */
-static uint64
-pg_table_logical_checksum_common(Oid reloid, bool check_privileges,
-                                 ChecksumAlgo algo, bool *is_null)
-{
-    ChecksumLogicalAccum acc32 = {0, 0};
-    ChecksumLogicalAccum64 acc64 = {0, 0};
-
-    pg_table_logical_checksum_accum(reloid, check_privileges, algo,
-                                    &acc32, &acc64, is_null, NULL);
-
-    if (*is_null)
-        return 0;
-
-    if (checksum_algo_is32(algo))
-        return logical_accum_finalize(&acc32);
-
-    return logical_accum_finalize64(&acc64);
-}
-
-/*
- * pg_table_logical_checksum_calc - logical table checksum for one algo
  */
 uint64
 pg_table_logical_checksum_calc(Oid reloid, bool check_privileges,
                                ChecksumAlgo algo, bool *is_null)
 {
-    return pg_table_logical_checksum_common(reloid, check_privileges, algo,
-                                            is_null);
+    ChecksumAggregate agg;
+
+    checksum_agg_init_logical(&agg, algo);
+    pg_table_logical_checksum_accum(reloid, check_privileges, algo, &agg,
+                                    is_null, NULL);
+
+    if (*is_null)
+        return 0;
+
+    return checksum_agg_finalize(&agg);
 }

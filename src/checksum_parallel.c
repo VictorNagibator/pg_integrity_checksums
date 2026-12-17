@@ -94,37 +94,15 @@ pg_integrity_checksums_parallel_consume(ChecksumParallelState *state,
 }
 
 /*
- * ScanAccums - one accumulator of every kind, for the block-scan tasks
- *
- * A task only touches the accumulator that matches its type and algorithm;
- * keeping all four lets the leader and the workers share one code path.
- */
-typedef struct ScanAccums
-{
-    ChecksumAccum physical32;
-    ChecksumAccum64 physical64;
-    ChecksumLogicalAccum logical32;
-    ChecksumLogicalAccum64 logical64;
-} ScanAccums;
-
-/* Is this a table/index task whose result is a logical (sum, count) pair? */
-static bool
-task_is_logical(ChecksumTaskType task_type)
-{
-    return task_type == CHECKSUM_TASK_TABLE_LOGICAL ||
-        task_type == CHECKSUM_TASK_INDEX_LOGICAL;
-}
-
-/*
  * run_block_task - claim block chunks and scan them
  *
  * Shared by the leader and the workers of a table or index scan.  Claims
  * chunks of blocks from the shared counter until none remain and
- * accumulates them into accs.
+ * accumulates them into agg, which has the kind state->agg_kind.
  */
 static void
 run_block_task(ChecksumParallelState *state, Snapshot snapshot,
-               ScanAccums *accs)
+               ChecksumAggregate *agg)
 {
     ChecksumAlgo algo = state->algo;
     ChecksumBlockSource src;
@@ -143,15 +121,11 @@ run_block_task(ChecksumParallelState *state, Snapshot snapshot,
                 if (state->task_type == CHECKSUM_TASK_TABLE_PHYSICAL)
                     scan_table_blocks_physical(rel, &src,
                                                state->include_header,
-                                               snapshot, algo,
-                                               &accs->physical32,
-                                               &accs->physical64,
+                                               snapshot, algo, agg,
                                                bstrategy);
                 else
                     scan_table_blocks_logical(rel, &src, snapshot,
-                                              algo, &accs->logical32,
-                                              &accs->logical64,
-                                              bstrategy, NULL);
+                                              algo, agg, bstrategy, NULL);
 
                 relation_close(rel, AccessShareLock);
                 FreeAccessStrategy(bstrategy);
@@ -164,8 +138,7 @@ run_block_task(ChecksumParallelState *state, Snapshot snapshot,
                 BufferAccessStrategy bstrategy = GetAccessStrategy(BAS_BULKREAD);
 
                 scan_index_blocks_physical(idxRel, &src, is_brin,
-                                           algo, &accs->physical32,
-                                           &accs->physical64, bstrategy);
+                                           algo, agg, bstrategy);
 
                 index_close(idxRel, AccessShareLock);
                 FreeAccessStrategy(bstrategy);
@@ -181,9 +154,7 @@ run_block_task(ChecksumParallelState *state, Snapshot snapshot,
                     elog(ERROR, "could not initialize logical index scan for index %u",
                          state->reloid);
 
-                pg_index_logical_scan_blocks(&scanstate, &src, algo,
-                                             &accs->logical32,
-                                             &accs->logical64);
+                pg_index_logical_scan_blocks(&scanstate, &src, algo, agg);
 
                 pg_index_logical_scan_end(&scanstate);
                 break;
@@ -192,69 +163,6 @@ run_block_task(ChecksumParallelState *state, Snapshot snapshot,
             elog(ERROR, "unexpected checksum block task type %d",
                  (int) state->task_type);
     }
-}
-
-/*
- * accums_to_result - reduce the accumulator a task used to (partial, count)
- *
- * This is the fixed-size form written to shared memory by workers: the XOR
- * accumulator for physical tasks, the sum for logical tasks.
- */
-static void
-accums_to_result(ChecksumTaskType task_type, ChecksumAlgo algo,
-                 const ScanAccums *accs, uint64 *partial, uint64 *count)
-{
-    if (task_is_logical(task_type))
-    {
-        if (!checksum_algo_is32(algo))
-        {
-            *partial = accs->logical64.sum;
-            *count = accs->logical64.count;
-        }
-        else
-        {
-            *partial = accs->logical32.sum;
-            *count = accs->logical32.count;
-        }
-    }
-    else if (!checksum_algo_is32(algo))
-    {
-        *partial = accs->physical64.partial;
-        *count = accs->physical64.count;
-    }
-    else
-    {
-        *partial = accs->physical32.partial;
-        *count = accs->physical32.count;
-    }
-}
-
-/*
- * fold_result - merge one participant's (partial, count) into the caller's
- * accumulators
- */
-static void
-fold_result(ChecksumTaskType task_type, ChecksumAlgo algo, uint64 partial,
-            uint64 count, ChecksumAccum *acc, ChecksumLogicalAccum *logical_acc,
-            ChecksumAccum64 *acc64, ChecksumLogicalAccum64 *logical_acc64)
-{
-    if (task_is_logical(task_type))
-    {
-        if (!checksum_algo_is32(algo))
-        {
-            logical_acc64->sum += partial;
-            logical_acc64->count += count;
-        }
-        else
-        {
-            logical_acc->sum += partial;
-            logical_acc->count += count;
-        }
-    }
-    else if (!checksum_algo_is32(algo))
-        checksum_accum64_merge(acc64, partial, count);
-    else
-        checksum_accum_merge(acc, partial, count);
 }
 
 /*
@@ -294,7 +202,7 @@ pg_integrity_checksums_parallel_worker_main(dsm_segment *seg, shm_toc *toc)
     uint32      start;
     uint32      end;
 
-    myresult->partial = 0;
+    myresult->state = 0;
     myresult->count = 0;
     myresult->skipped = 0;
 
@@ -312,7 +220,9 @@ pg_integrity_checksums_parallel_worker_main(dsm_segment *seg, shm_toc *toc)
         case CHECKSUM_TASK_INDEX_PHYSICAL:
         case CHECKSUM_TASK_INDEX_LOGICAL:
             {
-                ScanAccums  accs = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};
+                ChecksumAggregate agg;
+
+                checksum_agg_init(&agg, state->agg_kind);
 
                 /*
                  * The restored snapshot must be registered or active before
@@ -322,13 +232,13 @@ pg_integrity_checksums_parallel_worker_main(dsm_segment *seg, shm_toc *toc)
                 if (snapshot != NULL)
                     PushActiveSnapshot(snapshot);
 
-                run_block_task(state, snapshot, &accs);
+                run_block_task(state, snapshot, &agg);
 
                 if (snapshot != NULL)
                     PopActiveSnapshot();
 
-                accums_to_result(state->task_type, state->algo, &accs,
-                                 &myresult->partial, &myresult->count);
+                myresult->state = agg.state;
+                myresult->count = agg.count;
                 break;
             }
         case CHECKSUM_TASK_TABLE_BUCKETS:
@@ -370,10 +280,10 @@ pg_integrity_checksums_parallel_worker_main(dsm_segment *seg, shm_toc *toc)
             {
                 ChecksumRelationItem *items = shm_toc_lookup(toc, CHECKSUM_KEY_ITEMS, false);
                 bool        physical = (state->task_type == CHECKSUM_TASK_DATABASE_PHYSICAL);
-                ChecksumAccum64 acc64 = {0, 0};
-                ChecksumLogicalAccum lacc = {0, 0};
-                ChecksumLogicalAccum64 lacc64 = {0, 0};
+                ChecksumAggregate agg;
                 bool        pushed = false;
+
+                checksum_agg_init(&agg, state->agg_kind);
 
                 /*
                  * The relation checksum functions rely on GetActiveSnapshot(),
@@ -392,30 +302,15 @@ pg_integrity_checksums_parallel_worker_main(dsm_segment *seg, shm_toc *toc)
                     checksum_progress_relations_claimed(Min(pg_atomic_read_u32(&state->next_item),
                                                             state->nitems));
                     compute_database_items(items, start, end, physical,
-                                           state->algo, &acc64,
-                                           physical ? NULL : &lacc,
-                                           (!physical && !checksum_algo_is32(state->algo)) ? &lacc64 : NULL,
+                                           state->algo, &agg,
                                            &myresult->skipped);
                 }
 
                 if (pushed)
                     PopActiveSnapshot();
 
-                if (physical)
-                {
-                    myresult->partial = acc64.partial;
-                    myresult->count = acc64.count;
-                }
-                else if (!checksum_algo_is32(state->algo))
-                {
-                    myresult->partial = lacc64.sum;
-                    myresult->count = lacc64.count;
-                }
-                else
-                {
-                    myresult->partial = lacc.sum;
-                    myresult->count = lacc.count;
-                }
+                myresult->state = agg.state;
+                myresult->count = agg.count;
                 break;
             }
         default:
@@ -428,17 +323,14 @@ pg_integrity_checksums_parallel_worker_main(dsm_segment *seg, shm_toc *toc)
  * pg_integrity_checksums_parallel_scan_blocks - run a block-based scan in parallel
  *
  * Sets up the shared memory segment, launches the requested workers, lets the
- * leader participate in the scan, and folds the workers' results into the
- * caller's accumulator.  Physical scans use acc; table and index logical
- * scans use logical_acc.
+ * leader participate in the scan, and merges every participant's result
+ * into "agg"; the participants aggregate with the same kind.
  */
 void
 pg_integrity_checksums_parallel_scan_blocks(ChecksumTaskType task_type, Oid reloid,
-                                  bool include_header, uint32 nblocks,
-                                  int workers, ChecksumAlgo algo, ChecksumAccum *acc,
-                                  ChecksumLogicalAccum *logical_acc,
-                                  ChecksumAccum64 *acc64,
-                                  ChecksumLogicalAccum64 *logical_acc64)
+                                            bool include_header, uint32 nblocks,
+                                            int workers, ChecksumAlgo algo,
+                                            ChecksumAggregate *agg)
 {
     ParallelContext *pcxt;
     ParallelContext *volatile pcxt_cleanup = NULL;
@@ -507,6 +399,7 @@ pg_integrity_checksums_parallel_scan_blocks(ChecksumTaskType task_type, Oid relo
         state->reloid = reloid;
         state->include_header = include_header;
         state->algo = algo;
+        state->agg_kind = agg->kind;
         state->nitems = nblocks;
         state->block_chunk = pg_integrity_checksums_block_chunk(nblocks);
         state->snapshot_size = snapshot_size;
@@ -534,14 +427,11 @@ pg_integrity_checksums_parallel_scan_blocks(ChecksumTaskType task_type, Oid relo
          * result in exactly like a worker's.
          */
         {
-            ScanAccums  accs = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};
-            uint64      partial;
-            uint64      count;
+            ChecksumAggregate leader;
 
-            run_block_task(state, snapshot, &accs);
-            accums_to_result(task_type, algo, &accs, &partial, &count);
-            fold_result(task_type, algo, partial, count, acc, logical_acc,
-                        acc64, logical_acc64);
+            checksum_agg_init(&leader, agg->kind);
+            run_block_task(state, snapshot, &leader);
+            checksum_agg_merge(agg, leader.state, leader.count);
         }
 
         if (pcxt->nworkers_launched > 0)
@@ -551,9 +441,7 @@ pg_integrity_checksums_parallel_scan_blocks(ChecksumTaskType task_type, Oid relo
         for (i = 0; i < workers; i++)
         {
             if (pcxt->worker[i].bgwhandle != NULL)
-                fold_result(task_type, algo, results[i].partial,
-                            results[i].count, acc, logical_acc, acc64,
-                            logical_acc64);
+                checksum_agg_merge(agg, results[i].state, results[i].count);
         }
     }
     PG_CATCH();
@@ -574,12 +462,11 @@ pg_integrity_checksums_parallel_scan_blocks(ChecksumTaskType task_type, Oid relo
  */
 void
 pg_integrity_checksums_parallel_scan_database(bool physical,
-                                    ChecksumRelationItem *items, uint32 nitems,
-                                    int workers, ChecksumAlgo algo,
-                                    ChecksumAccum64 *acc,
-                                    ChecksumLogicalAccum *logical_acc,
-                                    ChecksumLogicalAccum64 *logical_acc64,
-                                    uint32 *skipped)
+                                              ChecksumRelationItem *items,
+                                              uint32 nitems,
+                                              int workers, ChecksumAlgo algo,
+                                              ChecksumAggregate *agg,
+                                              uint32 *skipped)
 {
     ParallelContext *pcxt;
     ParallelContext *volatile pcxt_cleanup = NULL;
@@ -642,6 +529,7 @@ pg_integrity_checksums_parallel_scan_database(bool physical,
         state->reloid = InvalidOid;
         state->include_header = false;
         state->algo = algo;
+        state->agg_kind = agg->kind;
         state->nitems = nitems;
         state->block_chunk = 0;     /* claims whole relations */
         state->snapshot_size = snapshot_size;
@@ -674,8 +562,8 @@ pg_integrity_checksums_parallel_scan_database(bool physical,
          * the items, which is copied back once everybody has finished.
          */
         while (pg_integrity_checksums_parallel_consume(state, 1, &start, &end))
-            compute_database_items(ditems, start, end, physical, algo, acc,
-                                   logical_acc, logical_acc64, &local_skipped);
+            compute_database_items(ditems, start, end, physical, algo, agg,
+                                   &local_skipped);
 
         if (pcxt->nworkers_launched > 0)
             WaitForParallelWorkersToFinish(pcxt);
@@ -686,20 +574,7 @@ pg_integrity_checksums_parallel_scan_database(bool physical,
         {
             if (pcxt->worker[i].bgwhandle != NULL)
             {
-                if (physical)
-                    checksum_accum64_merge(acc, results[i].partial,
-                                           results[i].count);
-                else if (!checksum_algo_is32(algo))
-                {
-                    logical_acc64->sum += results[i].partial;
-                    logical_acc64->count += results[i].count;
-                }
-                else
-                {
-                    logical_acc->sum += results[i].partial;
-                    logical_acc->count += results[i].count;
-                }
-
+                checksum_agg_merge(agg, results[i].state, results[i].count);
                 local_skipped += results[i].skipped;
             }
         }
@@ -730,9 +605,9 @@ pg_integrity_checksums_parallel_scan_database(bool physical,
  * key buckets and block ranges each participant accumulates its rows into
  * private per-bucket accumulators and adds them, once, into a shared array
  * of (sum, count) pairs with atomic additions; the logical accumulator is a
- * plain sum, so the order does not matter.  The result is added to the
- * caller's acc32 or acc64 array (the one that matches algo, nbuckets
- * entries), which may already hold the rows of other partitions.
+ * plain sum, so the order does not matter.  The result is merged into the
+ * caller's aggs array (nbuckets entries), which may already hold the rows
+ * of other partitions.
  *
  * For rows, each participant writes the rows of the wanted buckets to its
  * own file of a shared tuplestore; the leader reads them all once the
@@ -899,16 +774,7 @@ pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallelScan *scan,
                 uint64      sum = pg_atomic_read_u64(&shared[2 * b]);
                 uint64      count = pg_atomic_read_u64(&shared[2 * b + 1]);
 
-                if (checksum_algo_is32(scan->algo))
-                {
-                    scan->acc32[b].sum += sum;
-                    scan->acc32[b].count += count;
-                }
-                else
-                {
-                    scan->acc64[b].sum += sum;
-                    scan->acc64[b].count += count;
-                }
+                checksum_agg_merge(&scan->aggs[b], sum, count);
             }
         }
     }

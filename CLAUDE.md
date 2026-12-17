@@ -64,6 +64,7 @@ CLI (`cli/internal/`): `cli` (command dispatch, flags, output/JUnit; stdout is d
 
 - PostgreSQL C style, but indented with 4 spaces (no tabs; `.editorconfig` agrees); keep it building on PG 12 (see `lnext_compat` and `PG_VERSION_NUM` guards in `checksum_internal.h`) and without new warnings.
 - Branches: `feat/`, `fix/`, `docs/`, `test/`, `refactor/`, `ci/`, `chore/`, `release/`. Conventional Commits for commits and PR titles (`fix(extension): ...`, `feat(cli): ...`); squash merge; no direct commits to `main`.
+- Keep commits small and focused: one logical change per commit (e.g. a refactor, a behavior change with its test, a docs update, a version bump are separate commits). Don't bundle unrelated changes into one large commit; if a change grows, split it into a sequence of commits that each build and pass tests.
 - Every behavior change gets a regression test. Don't commit `*.o`, `*.so` or test output.
 - CI on PRs and `main` pushes runs PG 12, 16 and 19 (macOS and FreeBSD arm64: 19 only); the full 12–19 matrix runs nightly and on manual dispatch. **CI Gate** is the single required check.
 - Follow PR template (`.github/pull_request_template.md`) when creating PR

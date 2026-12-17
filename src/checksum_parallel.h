@@ -14,13 +14,14 @@
  * ChecksumWorkerResult - fixed-size result returned by each worker
  *
  * Each worker writes a single entry of this type into shared memory, so
- * no streaming or variable-sized shared memory is required. 32-bit scans
- * zero-extend their aggregate; 64-bit scans store it directly.  skipped is
- * the number of relations a database scan had to skip.
+ * no streaming or variable-sized shared memory is required: the state and
+ * count of the worker's ChecksumAggregate, which the leader merges with
+ * checksum_agg_merge().  skipped is the number of relations a database scan
+ * had to skip.
  */
 typedef struct ChecksumWorkerResult
 {
-    uint64      partial;
+    uint64      state;
     uint64      count;
     uint32      skipped;
 } ChecksumWorkerResult;
@@ -39,7 +40,8 @@ typedef struct ChecksumParallelState
     ChecksumTaskType task_type;
     Oid         reloid;
     bool        include_header;
-    ChecksumAlgo         algo;
+    ChecksumAlgo algo;
+    ChecksumAggKind agg_kind;   /* kind of the participants' aggregates */
     uint32      nitems;
     uint32      block_chunk;    /* blocks per claim, block scans only */
     uint32      snapshot_size;
@@ -83,10 +85,7 @@ extern void pg_integrity_checksums_parallel_scan_blocks(ChecksumTaskType task_ty
                                                         bool include_header,
                                                         uint32 nblocks,
                                                         int workers, ChecksumAlgo algo,
-                                                        ChecksumAccum *acc,
-                                                        ChecksumLogicalAccum *logical_acc,
-                                                        ChecksumAccum64 *acc64,
-                                                        ChecksumLogicalAccum64 *logical_acc64);
+                                                        ChecksumAggregate *agg);
 extern uint32 pg_integrity_checksums_block_chunk(BlockNumber nblocks);
 extern bool pg_integrity_checksums_parallel_consume(ChecksumParallelState *state,
                                                    uint32 chunk,
@@ -94,8 +93,8 @@ extern bool pg_integrity_checksums_parallel_consume(ChecksumParallelState *state
 /*
  * A parallel scan of one heap relation for checksum_diff.c: key buckets,
  * block ranges (blocks_per_range > 0, nbuckets ranges) or the rows of the
- * wanted key buckets (rows).  Sums are added to acc32 or acc64; rows are
- * handed to row_cb, in no particular order.
+ * wanted key buckets (rows).  Bucket sums are merged into aggs (nbuckets
+ * logical aggregates); rows are handed to row_cb, in no particular order.
  */
 typedef struct ChecksumDiffParallelScan
 {
@@ -109,8 +108,7 @@ typedef struct ChecksumDiffParallelScan
     uint32      blocks_per_range;
     bool        rows;
     const bool *wanted;         /* rows: NULL for every bucket */
-    ChecksumLogicalAccum *acc32;
-    ChecksumLogicalAccum64 *acc64;
+    ChecksumAggregate *aggs;
     void        (*row_cb) (void *record, void *arg);
     void       *row_arg;
 } ChecksumDiffParallelScan;
@@ -130,9 +128,7 @@ extern void pg_integrity_checksums_parallel_scan_database(bool physical,
                                                            ChecksumRelationItem *items,
                                                            uint32 nitems,
                                                            int workers, ChecksumAlgo algo,
-                                                           ChecksumAccum64 *acc,
-                                                           ChecksumLogicalAccum *logical_acc,
-                                                           ChecksumLogicalAccum64 *logical_acc64,
+                                                           ChecksumAggregate *agg,
                                                            uint32 *skipped);
 
 #endif /* PG_INTEGRITY_CHECKSUMS_PARALLEL_H */

@@ -24,6 +24,10 @@ import (
 const (
 	extensionName = "pg_integrity_checksums"
 	workersGUC    = "pg_integrity_checksums.workers"
+
+	// SequenceMinExtension is the oldest extension version that has
+	// pg_sequence_logical_checksum.
+	SequenceMinExtension = "2.9.0"
 )
 
 // Options controls one snapshot. ToolVersion is copied into the baseline;
@@ -89,10 +93,6 @@ type Info struct {
 	CurrentUser      string
 }
 
-// Open creates a single-connection pool. One connection is intentional:
-// capture and verify must run in one repeatable-read transaction and must not
-// read different tables from different snapshots. If dsn is empty,
-// DATABASE_URL and then the normal PG* variables are used.
 // ConnectOptions controls connection setup. ApplicationName is visible in
 // pg_stat_activity and is useful for identifying CLI sessions.
 type ConnectOptions struct {
@@ -100,6 +100,10 @@ type ConnectOptions struct {
 	ApplicationName string
 }
 
+// Open creates a single-connection pool. One connection is intentional:
+// capture and verify must run in one repeatable-read transaction and must not
+// read different tables from different snapshots. If dsn is empty,
+// DATABASE_URL and then the normal PG* variables are used.
 func Open(ctx context.Context, dsn string) (*sql.DB, error) {
 	return OpenWithOptions(ctx, dsn, ConnectOptions{})
 }
@@ -187,36 +191,17 @@ func Snapshot(ctx context.Context, db *sql.DB, opts Options) (*baseline.Baseline
 	}
 	defer tx.Rollback()
 
-	if opts.Timeout > 0 {
-		// PostgreSQL accepts "500ms" but not Go's "5m0s" format, so convert
-		// to a plain millisecond value.
-		timeoutMS := opts.Timeout.Milliseconds()
-		if timeoutMS < 1 {
-			timeoutMS = 1
-		}
-		if _, err := tx.ExecContext(ctx,
-			"SELECT set_config('statement_timeout', $1, true)",
-			strconv.FormatInt(timeoutMS, 10)+"ms"); err != nil {
-			return nil, fmt.Errorf("set statement_timeout: %w", err)
-		}
-	}
-	if opts.Workers > 0 {
-		// The extension's parallel workers share this transaction snapshot,
-		// so setting the GUC here cannot mix snapshots.
-		if _, err := tx.ExecContext(ctx,
-			"SELECT set_config($1, $2, true)",
-			workersGUC, strconv.Itoa(opts.Workers)); err != nil {
-			return nil, fmt.Errorf("set %s: %w", workersGUC, err)
-		}
+	if err := setSessionLimits(ctx, tx, opts); err != nil {
+		return nil, err
 	}
 
 	extVersion, postgresVersion, database, err := metadata(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	if min := baseline.HashMinExtension(opts.Hash); min != "" && versionLess(extVersion, min) {
+	if minVersion := baseline.HashMinExtension(opts.Hash); minVersion != "" && versionLess(extVersion, minVersion) {
 		return nil, fmt.Errorf("hash %s needs extension %s %s or later, the database has %s (run ALTER EXTENSION %s UPDATE)",
-			opts.Hash, extensionName, min, extVersion, extensionName)
+			opts.Hash, extensionName, minVersion, extVersion, extensionName)
 	}
 
 	var systemIdentifier string
@@ -225,32 +210,14 @@ func Snapshot(ctx context.Context, db *sql.DB, opts Options) (*baseline.Baseline
 		// Physical checksums are meaningless on another cluster or database.
 		// Record the cluster identity and database OID so verify can refuse
 		// a baseline from the wrong place instead of reporting a false diff.
-		if err := tx.QueryRowContext(ctx,
-			"SELECT system_identifier::text FROM pg_control_system()").
-			Scan(&systemIdentifier); err != nil {
-			return nil, fmt.Errorf("read system_identifier: %w", err)
-		}
-		if err := tx.QueryRowContext(ctx,
-			"SELECT oid::bigint FROM pg_database WHERE datname = current_database()").
-			Scan(&databaseOID); err != nil {
-			return nil, fmt.Errorf("read database oid: %w", err)
+		if systemIdentifier, databaseOID, err = clusterIdentity(ctx, tx); err != nil {
+			return nil, err
 		}
 	}
 
 	if opts.Scope.IncludeSequences {
-		ok, err := hasSequenceChecksum(ctx, tx)
-		if err != nil {
+		if err := checkSequenceSupport(ctx, tx, &opts, extVersion); err != nil {
 			return nil, err
-		}
-		if !ok {
-			if !opts.SequencesOptional {
-				return nil, fmt.Errorf("extension %s %s has no pg_sequence_logical_checksum (needs 2.9.0 or later; run ALTER EXTENSION %s UPDATE)",
-					extensionName, extVersion, extensionName)
-			}
-			opts.Scope.IncludeSequences = false
-			if opts.Warning != nil {
-				opts.Warning(fmt.Sprintf("extension %s %s cannot checksum sequences (needs 2.9.0 or later); capturing without sequences", extensionName, extVersion))
-			}
 		}
 	}
 
@@ -273,47 +240,13 @@ func Snapshot(ctx context.Context, db *sql.DB, opts Options) (*baseline.Baseline
 		return nil, errors.New("--changed-since is supported only for logical checksums")
 	}
 	if opts.ChangedOnly {
-		// WAL replay does not update pg_stat_all_tables on a standby, so the
-		// counters --changed-since relies on stay flat while the data
-		// changes.  They are usually zero there, which already disables the
-		// shortcut, but a standby can carry non-zero counters (for example a
-		// data directory cloned from a cleanly stopped primary).  Never reuse
-		// checksums on a standby; checksum every object instead.
-		var inRecovery bool
-		if err := tx.QueryRowContext(ctx, "SELECT pg_is_in_recovery()").Scan(&inRecovery); err != nil {
-			return nil, fmt.Errorf("read recovery state: %w", err)
-		}
-		if inRecovery {
-			opts.ChangedOnly = false
-			if opts.Warning != nil {
-				opts.Warning("--changed-since is ignored on a standby (WAL replay does not update table statistics); checksumming every object")
-			}
+		if err := disableChangedOnStandby(ctx, tx, &opts); err != nil {
+			return nil, err
 		}
 	}
 
-	// Schema hashes and table statistics are needed for every candidate
-	// before checksums, because an index can be reused only if its table is
-	// unchanged and index candidates are sorted before tables.
-	schemaHashes := make(map[string]string, len(candidates))
-	statsByKey := make(map[string]*baseline.TableStats)
-	restoreSettings, err := pinSchemaHashSettings(ctx, tx)
+	schemaHashes, statsByKey, err := candidateSchemas(ctx, tx, candidates, statsByOID)
 	if err != nil {
-		return nil, err
-	}
-	for _, c := range candidates {
-		key := candidateKey(c)
-		h, err := schemaHash(ctx, tx, c)
-		if err != nil {
-			return nil, fmt.Errorf("%s %s.%s schema: %w", c.Kind, c.Schema, c.Name, err)
-		}
-		schemaHashes[key] = h
-		if c.Kind == baseline.ObjectTable {
-			// nil (no statistics, or a table created after they were read)
-			// disables --changed-since for this table.
-			statsByKey[key] = statsByOID[c.OID]
-		}
-	}
-	if err := restoreSettings(); err != nil {
 		return nil, err
 	}
 
@@ -323,6 +256,161 @@ func Snapshot(ctx context.Context, db *sql.DB, opts Options) (*baseline.Baseline
 		return nil, err
 	}
 
+	objects, err := checksumCandidates(ctx, tx, extSchema, candidates, schemaHashes, statsByKey, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	b := baseline.NewWithHash(
+		opts.ToolVersion,
+		opts.Kind,
+		opts.Hash,
+		extVersion,
+		postgresVersion,
+		database,
+		opts.Scope,
+		objects,
+	)
+	b.SystemIdentifier = systemIdentifier
+	b.DatabaseOID = databaseOID
+	b.SchemaHashVersion = baseline.SchemaHashVersion
+	b.Finalize()
+
+	// Commit only after every checksum succeeded; on any earlier error the
+	// deferred Rollback releases the read-only transaction.
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit snapshot: %w", err)
+	}
+	return b, nil
+}
+
+// setSessionLimits applies opts.Timeout and opts.Workers to the snapshot
+// transaction only.
+func setSessionLimits(ctx context.Context, tx *sql.Tx, opts Options) error {
+	if opts.Timeout > 0 {
+		// PostgreSQL accepts "500ms" but not Go's "5m0s" format, so convert
+		// to a plain millisecond value.
+		timeoutMS := opts.Timeout.Milliseconds()
+		if timeoutMS < 1 {
+			timeoutMS = 1
+		}
+		if _, err := tx.ExecContext(ctx,
+			"SELECT set_config('statement_timeout', $1, true)",
+			strconv.FormatInt(timeoutMS, 10)+"ms"); err != nil {
+			return fmt.Errorf("set statement_timeout: %w", err)
+		}
+	}
+	if opts.Workers > 0 {
+		// The extension's parallel workers share this transaction snapshot,
+		// so setting the GUC here cannot mix snapshots.
+		if _, err := tx.ExecContext(ctx,
+			"SELECT set_config($1, $2, true)",
+			workersGUC, strconv.Itoa(opts.Workers)); err != nil {
+			return fmt.Errorf("set %s: %w", workersGUC, err)
+		}
+	}
+	return nil
+}
+
+// clusterIdentity reads the cluster's system identifier and the current
+// database's OID, which physical baselines record.
+func clusterIdentity(ctx context.Context, tx *sql.Tx) (string, int64, error) {
+	var systemIdentifier string
+	var databaseOID int64
+	if err := tx.QueryRowContext(ctx,
+		"SELECT system_identifier::text FROM pg_control_system()").
+		Scan(&systemIdentifier); err != nil {
+		return "", 0, fmt.Errorf("read system_identifier: %w", err)
+	}
+	if err := tx.QueryRowContext(ctx,
+		"SELECT oid::bigint FROM pg_database WHERE datname = current_database()").
+		Scan(&databaseOID); err != nil {
+		return "", 0, fmt.Errorf("read database oid: %w", err)
+	}
+	return systemIdentifier, databaseOID, nil
+}
+
+// checkSequenceSupport fails when the extension cannot checksum sequences,
+// or, with opts.SequencesOptional, drops them from opts.Scope with a warning.
+func checkSequenceSupport(ctx context.Context, tx *sql.Tx, opts *Options, extVersion string) error {
+	ok, err := hasSequenceChecksum(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if ok {
+		return nil
+	}
+	if !opts.SequencesOptional {
+		return fmt.Errorf("extension %s %s has no pg_sequence_logical_checksum (needs %s or later; run ALTER EXTENSION %s UPDATE)",
+			extensionName, extVersion, SequenceMinExtension, extensionName)
+	}
+	opts.Scope.IncludeSequences = false
+	if opts.Warning != nil {
+		opts.Warning(fmt.Sprintf("extension %s %s cannot checksum sequences (needs %s or later); capturing without sequences",
+			extensionName, extVersion, SequenceMinExtension))
+	}
+	return nil
+}
+
+// disableChangedOnStandby turns opts.ChangedOnly off, with a warning, on a
+// standby.
+//
+// WAL replay does not update pg_stat_all_tables on a standby, so the
+// counters --changed-since relies on stay flat while the data changes.  They
+// are usually zero there, which already disables the shortcut, but a standby
+// can carry non-zero counters (for example a data directory cloned from a
+// cleanly stopped primary).  Never reuse checksums on a standby; checksum
+// every object instead.
+func disableChangedOnStandby(ctx context.Context, tx *sql.Tx, opts *Options) error {
+	var inRecovery bool
+	if err := tx.QueryRowContext(ctx, "SELECT pg_is_in_recovery()").Scan(&inRecovery); err != nil {
+		return fmt.Errorf("read recovery state: %w", err)
+	}
+	if inRecovery {
+		opts.ChangedOnly = false
+		if opts.Warning != nil {
+			opts.Warning("--changed-since is ignored on a standby (WAL replay does not update table statistics); checksumming every object")
+		}
+	}
+	return nil
+}
+
+// candidateSchemas computes the schema hash of every candidate and picks
+// the statistics of every table, keyed by candidateKey.
+//
+// Both are needed for every candidate before any checksum, because an index
+// can be reused only if its table is unchanged and index candidates are
+// sorted before tables.
+func candidateSchemas(ctx context.Context, tx *sql.Tx, candidates []Candidate, statsByOID map[int64]*baseline.TableStats) (map[string]string, map[string]*baseline.TableStats, error) {
+	schemaHashes := make(map[string]string, len(candidates))
+	statsByKey := make(map[string]*baseline.TableStats)
+	restoreSettings, err := pinSchemaHashSettings(ctx, tx)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, c := range candidates {
+		key := candidateKey(c)
+		h, err := schemaHash(ctx, tx, c)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s %s.%s schema: %w", c.Kind, c.Schema, c.Name, err)
+		}
+		schemaHashes[key] = h
+		if c.Kind == baseline.ObjectTable {
+			// nil (no statistics, or a table created after they were read)
+			// disables --changed-since for this table.
+			statsByKey[key] = statsByOID[c.OID]
+		}
+	}
+	if err := restoreSettings(); err != nil {
+		return nil, nil, err
+	}
+	return schemaHashes, statsByKey, nil
+}
+
+// checksumCandidates checksums every candidate, or reuses its checksum from
+// opts.Prior when opts.ChangedOnly allows it, and returns the baseline
+// objects in candidate order.
+func checksumCandidates(ctx context.Context, tx *sql.Tx, extSchema string, candidates []Candidate, schemaHashes map[string]string, statsByKey map[string]*baseline.TableStats, opts Options) ([]baseline.Object, error) {
 	objects := make([]baseline.Object, 0, len(candidates))
 	for _, c := range candidates {
 		key := candidateKey(c)
@@ -370,28 +458,7 @@ func Snapshot(ctx context.Context, db *sql.DB, opts Options) (*baseline.Baseline
 		}
 		objects = append(objects, obj)
 	}
-
-	b := baseline.NewWithHash(
-		opts.ToolVersion,
-		opts.Kind,
-		opts.Hash,
-		extVersion,
-		postgresVersion,
-		database,
-		opts.Scope,
-		objects,
-	)
-	b.SystemIdentifier = systemIdentifier
-	b.DatabaseOID = databaseOID
-	b.SchemaHashVersion = baseline.SchemaHashVersion
-	b.Finalize()
-
-	// Commit only after every checksum succeeded; on any earlier error the
-	// deferred Rollback releases the read-only transaction.
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit snapshot: %w", err)
-	}
-	return b, nil
+	return objects, nil
 }
 
 // metadata reads the extension and server identity that will be recorded in
@@ -642,10 +709,10 @@ func matchesScope(c Candidate, scope baseline.Scope) bool {
 		tableSchema = c.TableSchema
 		tableName = c.TableName
 	}
-	if len(scope.Tables) > 0 && !matchesTable(scope.Tables, tableSchema, tableName) {
+	if len(scope.Tables) > 0 && !MatchesTable(scope.Tables, tableSchema, tableName) {
 		return false
 	}
-	if matchesTable(scope.ExcludeTables, tableSchema, tableName) {
+	if MatchesTable(scope.ExcludeTables, tableSchema, tableName) {
 		return false
 	}
 	return true
@@ -680,14 +747,10 @@ func matchesSchema(patterns []string, schema string) bool {
 }
 
 // MatchesTable reports whether schema.table matches one of the patterns, as
-// the --table and --exclude-table filters match them.
+// the --table and --exclude-table filters match them. It accepts both
+// schema-qualified patterns (public.orders_*) and bare table patterns
+// (orders_*), which then match in every schema.
 func MatchesTable(patterns []string, schema, table string) bool {
-	return matchesTable(patterns, schema, table)
-}
-
-// matchesTable accepts both schema-qualified patterns (public.orders_*) and
-// bare table patterns (orders_*), which then match in every schema.
-func matchesTable(patterns []string, schema, table string) bool {
 	identity := schema + "." + table
 	for _, pattern := range patterns {
 		target := identity

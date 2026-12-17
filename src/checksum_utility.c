@@ -33,18 +33,17 @@ PG_FUNCTION_INFO_V1(pg_data_checksum);
 Datum
 pg_data_checksum(PG_FUNCTION_ARGS)
 {
-    bytea *data;
-    uint32 seed;
-    uint32 checksum;
+    bytea      *data;
+    uint32      seed;
+    uint32      checksum;
 
     data = PG_GETARG_BYTEA_PP(0);
     seed = PG_GETARG_INT32(1);
 
-    checksum = pg_checksum_data_custom(VARDATA_ANY(data),
-                                       VARSIZE_ANY_EXHDR(data),
-                                       seed);
+    checksum = fnv1a_32_hash(VARDATA_ANY(data), VARSIZE_ANY_EXHDR(data),
+                             seed);
 
-    PG_RETURN_INT32((int32)checksum);
+    PG_RETURN_INT32((int32) checksum);
 }
 
 /*
@@ -58,16 +57,15 @@ PG_FUNCTION_INFO_V1(pg_text_checksum);
 Datum
 pg_text_checksum(PG_FUNCTION_ARGS)
 {
-    text *input_text;
-    uint32 seed;
-    uint32 checksum;
+    text       *input_text;
+    uint32      seed;
+    uint32      checksum;
 
     input_text = PG_GETARG_TEXT_PP(0);
     seed = PG_GETARG_INT32(1);
 
-    checksum = pg_checksum_data_custom(VARDATA_ANY(input_text),
-                                       VARSIZE_ANY_EXHDR(input_text),
-                                       seed);
+    checksum = fnv1a_32_hash(VARDATA_ANY(input_text),
+                             VARSIZE_ANY_EXHDR(input_text), seed);
 
-    PG_RETURN_INT32((int32)checksum);
+    PG_RETURN_INT32((int32) checksum);
 }

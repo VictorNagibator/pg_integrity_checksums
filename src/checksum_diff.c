@@ -100,9 +100,8 @@ typedef struct DiffScanState
     int        *keyidx;         /* attribute index of each key column */
     LogicalColumnHint *keyhints;
 
-    /* DIFF_BUCKETS */
-    ChecksumLogicalAccum *acc32;
-    ChecksumLogicalAccum64 *acc64;
+    /* DIFF_BUCKETS: one aggregate per bucket */
+    ChecksumAggregate *aggs;
     uint32      blocks_per_range;   /* > 0: buckets are ranges of blocks */
 
     /* DIFF_ROWS */
@@ -138,6 +137,18 @@ typedef struct DiffRowRecord
  * Helpers
  *-------------------------------------------------------------------------
  */
+
+/* diff_alloc_aggs - n empty logical aggregates for "algo" */
+static ChecksumAggregate *
+diff_alloc_aggs(uint32 n, ChecksumAlgo algo)
+{
+    ChecksumAggregate *aggs = palloc(sizeof(ChecksumAggregate) * Max(n, 1));
+
+    for (uint32 i = 0; i < n; i++)
+        checksum_agg_init_logical(&aggs[i], algo);
+
+    return aggs;
+}
 
 /*
  * diff_bucket - bucket of a 64-bit key hash among nbuckets equal ranges
@@ -498,10 +509,7 @@ diff_tuple_visitor(Relation rel, Page page, BlockNumber blkno,
     {
         row_hash = logical_row_hash_values(hasher, state->algo);
         bucket = blkno / state->blocks_per_range;
-        if (checksum_algo_is32(state->algo))
-            logical_accum_add(&state->acc32[bucket], (uint32) row_hash);
-        else
-            logical_accum_add64(&state->acc64[bucket], row_hash);
+        checksum_agg_add(&state->aggs[bucket], row_hash);
         MemoryContextReset(hasher->rowcxt);
         return;
     }
@@ -524,12 +532,7 @@ diff_tuple_visitor(Relation rel, Page page, BlockNumber blkno,
         row_hash = logical_row_hash_values(hasher, state->algo);
 
     if (state->mode == DIFF_BUCKETS)
-    {
-        if (checksum_algo_is32(state->algo))
-            logical_accum_add(&state->acc32[bucket], (uint32) row_hash);
-        else
-            logical_accum_add64(&state->acc64[bucket], row_hash);
-    }
+        checksum_agg_add(&state->aggs[bucket], row_hash);
     else if (state->shared_rows != NULL)
     {
         text       *key;
@@ -732,8 +735,7 @@ diff_scan_relation(Relation rel, TupleDesc order_desc, Snapshot snapshot,
         scan.nbuckets = state->nbuckets;
         scan.nkeys = state->nkeys;
         scan.keynames = state->keynames;
-        scan.acc32 = state->acc32;
-        scan.acc64 = state->acc64;
+        scan.aggs = state->aggs;
         if (state->mode == DIFF_ROWS)
         {
             scan.rows = true;
@@ -790,12 +792,7 @@ pg_table_bucket_parallel_task(ChecksumParallelState *pstate, char **keynames,
     state.shared_rows = rows;
 
     if (state.mode == DIFF_BUCKETS)
-    {
-        if (checksum_algo_is32(state.algo))
-            state.acc32 = palloc0(sizeof(ChecksumLogicalAccum) * state.nbuckets);
-        else
-            state.acc64 = palloc0(sizeof(ChecksumLogicalAccum64) * state.nbuckets);
-    }
+        state.aggs = diff_alloc_aggs(state.nbuckets, state.algo);
 
     rel = relation_open(pstate->reloid, AccessShareLock);
     diff_leaf_begin(rel, NULL, &state);
@@ -819,19 +816,8 @@ pg_table_bucket_parallel_task(ChecksumParallelState *pstate, char **keynames,
 
     for (b = 0; b < state.nbuckets; b++)
     {
-        uint64      sum;
-        uint64      count;
-
-        if (checksum_algo_is32(state.algo))
-        {
-            sum = state.acc32[b].sum;
-            count = state.acc32[b].count;
-        }
-        else
-        {
-            sum = state.acc64[b].sum;
-            count = state.acc64[b].count;
-        }
+        uint64      sum = state.aggs[b].state;
+        uint64      count = state.aggs[b].count;
 
         if (count == 0)
             continue;
@@ -841,10 +827,7 @@ pg_table_bucket_parallel_task(ChecksumParallelState *pstate, char **keynames,
         pg_atomic_fetch_add_u64(&shared[2 * b + 1], (int64) count);
     }
 
-    if (state.acc32)
-        pfree(state.acc32);
-    if (state.acc64)
-        pfree(state.acc64);
+    pfree(state.aggs);
 }
 
 /*
@@ -899,10 +882,7 @@ pg_table_bucket_checksums(PG_FUNCTION_ARGS)
     diff_resolve_key(rel, PG_ARGISNULL(2) ? NULL : PG_GETARG_ARRAYTYPE_P(2),
                      &state);
 
-    if (checksum_algo_is32(state.algo))
-        state.acc32 = palloc0(sizeof(ChecksumLogicalAccum) * state.nbuckets);
-    else
-        state.acc64 = palloc0(sizeof(ChecksumLogicalAccum64) * state.nbuckets);
+    state.aggs = diff_alloc_aggs(state.nbuckets, state.algo);
 
     diff_scan_relation(rel, NULL, pg_integrity_checksums_get_snapshot(),
                        &state);
@@ -914,16 +894,9 @@ pg_table_bucket_checksums(PG_FUNCTION_ARGS)
         bool        nulls[3] = {false, false, false};
 
         values[0] = Int32GetDatum((int32) b);
-        if (checksum_algo_is32(state.algo))
-        {
-            values[1] = Int64GetDatum((int64) state.acc32[b].count);
-            values[2] = PointerGetDatum(checksum_bytea(logical_accum_finalize(&state.acc32[b]), 4));
-        }
-        else
-        {
-            values[1] = Int64GetDatum((int64) state.acc64[b].count);
-            values[2] = PointerGetDatum(checksum_bytea(logical_accum_finalize64(&state.acc64[b]), 8));
-        }
+        values[1] = Int64GetDatum((int64) state.aggs[b].count);
+        values[2] = PointerGetDatum(checksum_bytea(checksum_agg_finalize(&state.aggs[b]),
+                                                   checksum_algo_len(state.algo)));
 
         tuplestore_putvalues(store, resultdesc, values, nulls);
         pfree(DatumGetPointer(values[2]));
@@ -1020,8 +993,7 @@ typedef struct BlockRangeState
 {
     ChecksumAlgo algo;
     LogicalRowHasher hasher;
-    ChecksumLogicalAccum acc32;
-    ChecksumLogicalAccum64 acc64;
+    ChecksumAggregate agg;
 } BlockRangeState;
 
 static void
@@ -1031,10 +1003,7 @@ block_range_visitor(Relation rel, Page page, BlockNumber blkno,
     BlockRangeState *state = (BlockRangeState *) arg;
     uint64      row_hash = logical_row_hash(&state->hasher, tuple, state->algo);
 
-    if (checksum_algo_is32(state->algo))
-        logical_accum_add(&state->acc32, (uint32) row_hash);
-    else
-        logical_accum_add64(&state->acc64, row_hash);
+    checksum_agg_add(&state->agg, row_hash);
 }
 
 /*
@@ -1100,14 +1069,9 @@ pg_table_block_checksums(PG_FUNCTION_ARGS)
     if (workers > 0)
     {
         ChecksumDiffParallelScan scan;
-        ChecksumLogicalAccum *acc32 = NULL;
-        ChecksumLogicalAccum64 *acc64 = NULL;
+        ChecksumAggregate *aggs = diff_alloc_aggs((uint32) nranges,
+                                                  state.algo);
         uint32      r;
-
-        if (checksum_algo_is32(state.algo))
-            acc32 = palloc0(sizeof(ChecksumLogicalAccum) * nranges);
-        else
-            acc64 = palloc0(sizeof(ChecksumLogicalAccum64) * nranges);
 
         memset(&scan, 0, sizeof(scan));
         scan.reloid = RelationGetRelid(rel);
@@ -1116,28 +1080,15 @@ pg_table_block_checksums(PG_FUNCTION_ARGS)
         scan.algo = state.algo;
         scan.nbuckets = (uint32) nranges;
         scan.blocks_per_range = (uint32) per_range;
-        scan.acc32 = acc32;
-        scan.acc64 = acc64;
+        scan.aggs = aggs;
         pg_integrity_checksums_parallel_scan_diff(&scan, snapshot);
 
         for (r = 0; r < nranges; r++)
         {
             Datum       values[4];
             bool        nulls[4] = {false, false, false, false};
-            uint64      checksum;
-            uint64      count;
-
-            if (acc32 != NULL)
-            {
-                checksum = logical_accum_finalize(&acc32[r]);
-                count = acc32[r].count;
-            }
-            else
-            {
-                Assert(acc64 != NULL);
-                checksum = logical_accum_finalize64(&acc64[r]);
-                count = acc64[r].count;
-            }
+            uint64      checksum = checksum_agg_finalize(&aggs[r]);
+            uint64      count = aggs[r].count;
 
             values[0] = Int64GetDatum((int64) r * per_range);
             values[1] = Int64GetDatum((int64) (r + 1) * per_range);
@@ -1163,24 +1114,15 @@ pg_table_block_checksums(PG_FUNCTION_ARGS)
         uint64      checksum;
         uint64      count;
 
-        memset(&state.acc32, 0, sizeof(state.acc32));
-        memset(&state.acc64, 0, sizeof(state.acc64));
+        checksum_agg_init_logical(&state.agg, state.algo);
 
         checksum_block_source_range(&src, (BlockNumber) start,
                                     (BlockNumber) Min(end, (uint64) nblocks));
         scan_visible_tuples(rel, &src, snapshot, bstrategy, false,
                             block_range_visitor, &state);
 
-        if (checksum_algo_is32(state.algo))
-        {
-            checksum = logical_accum_finalize(&state.acc32);
-            count = state.acc32.count;
-        }
-        else
-        {
-            checksum = logical_accum_finalize64(&state.acc64);
-            count = state.acc64.count;
-        }
+        checksum = checksum_agg_finalize(&state.agg);
+        count = state.agg.count;
 
         values[0] = Int64GetDatum((int64) start);
         values[1] = Int64GetDatum((int64) end);

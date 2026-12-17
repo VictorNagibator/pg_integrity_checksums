@@ -378,7 +378,7 @@ PG_FUNCTION_INFO_V1(pg_tuple_physical_checksum_algo);
 Datum
 pg_tuple_physical_checksum_algo(PG_FUNCTION_ARGS)
 {
-    ChecksumAlgo         algorithm;
+    ChecksumAlgo algorithm;
     uint64      checksum;
 
     algorithm = checksum_algorithm(PG_GETARG_TEXT_PP(3));
@@ -703,7 +703,7 @@ PG_FUNCTION_INFO_V1(pg_tuple_logical_checksum_algo);
 Datum
 pg_tuple_logical_checksum_algo(PG_FUNCTION_ARGS)
 {
-    ChecksumAlgo         algorithm;
+    ChecksumAlgo algorithm;
     uint64      checksum;
 
     algorithm = checksum_algorithm(PG_GETARG_TEXT_PP(2));

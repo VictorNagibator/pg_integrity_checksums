@@ -76,7 +76,6 @@ extern void pg_integrity_checksums_mask_page(Page page, char *dst,
                                              Oid relam);
 extern void scan_relation_raw_pages(Relation rel, BlockNumber start,
                                      BlockNumber end, ChecksumAlgo algo,
-                                     ChecksumAccum *acc32,
-                                     ChecksumAccum64 *acc64);
+                                     ChecksumAggregate *agg);
 
 #endif /* PG_INTEGRITY_CHECKSUMS_VALIDATION_H */

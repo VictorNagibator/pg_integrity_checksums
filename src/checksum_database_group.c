@@ -42,9 +42,8 @@
 /*
  * LogicalGroupState - visitor state of a grouped logical heap pass
  *
- * accs[0] belongs to the table, accs[1..nindexes] to its indexes.  The
- * 64-bit accumulator layout is used for both algorithms: the 32-bit logical
- * accumulator has the same (sum, count) fields and is filled the same way.
+ * aggs[0] belongs to the table, aggs[1..nindexes] to its indexes; all are
+ * logical aggregates for "algo".
  */
 typedef struct LogicalGroupState
 {
@@ -53,31 +52,8 @@ typedef struct LogicalGroupState
     int         nindexes;
     IndexLogicalScanState *indexes;
     bool       *index_valid;
-    ChecksumLogicalAccum64 *accs;
+    ChecksumAggregate *aggs;
 } LogicalGroupState;
-
-static inline void
-group_accum_add(ChecksumLogicalAccum64 *acc, uint64 h, ChecksumAlgo algo)
-{
-    if (checksum_algo_is32(algo))
-        acc->sum += hash_mix64((uint64) (uint32) h);
-    else
-        acc->sum += hash_mix64(h);
-    acc->count++;
-}
-
-static uint64
-group_accum_finalize(ChecksumLogicalAccum64 *acc, ChecksumAlgo algo)
-{
-    if (checksum_algo_is32(algo))
-    {
-        ChecksumLogicalAccum acc32 = {acc->sum, acc->count};
-
-        return (uint64) logical_accum_finalize(&acc32);
-    }
-
-    return logical_accum_finalize64(acc);
-}
 
 static void
 logical_group_visitor(Relation rel, Page page, BlockNumber blkno,
@@ -86,9 +62,8 @@ logical_group_visitor(Relation rel, Page page, BlockNumber blkno,
     LogicalGroupState *state = (LogicalGroupState *) arg;
     int         i;
 
-    group_accum_add(&state->accs[0],
-                    logical_row_hash(&state->hasher, tuple, state->algo),
-                    state->algo);
+    checksum_agg_add(&state->aggs[0],
+                     logical_row_hash(&state->hasher, tuple, state->algo));
 
     for (i = 0; i < state->nindexes; i++)
     {
@@ -97,7 +72,7 @@ logical_group_visitor(Relation rel, Page page, BlockNumber blkno,
         if (state->index_valid[i] &&
             pg_index_logical_row_hash(&state->indexes[i], tuple, state->algo,
                                       &row_hash))
-            group_accum_add(&state->accs[i + 1], row_hash, state->algo);
+            checksum_agg_add(&state->aggs[i + 1], row_hash);
     }
 }
 
@@ -146,7 +121,9 @@ compute_logical_group(ChecksumRelationItem *items, int n, ChecksumAlgo algo,
     state.nindexes = n - 1;
     state.indexes = palloc0(sizeof(IndexLogicalScanState) * state.nindexes);
     state.index_valid = palloc0(sizeof(bool) * state.nindexes);
-    state.accs = palloc0(sizeof(ChecksumLogicalAccum64) * n);
+    state.aggs = palloc(sizeof(ChecksumAggregate) * n);
+    for (i = 0; i < n; i++)
+        checksum_agg_init_logical(&state.aggs[i], algo);
     logical_row_hasher_init(&state.hasher, RelationGetDescr(rel), NULL);
 
     skip[0] = false;
@@ -166,7 +143,7 @@ compute_logical_group(ChecksumRelationItem *items, int n, ChecksumAlgo algo,
     FreeAccessStrategy(bstrategy);
 
     for (i = 0; i < n; i++)
-        results[i] = skip[i] ? 0 : group_accum_finalize(&state.accs[i], algo);
+        results[i] = skip[i] ? 0 : checksum_agg_finalize(&state.aggs[i]);
 
     for (i = 0; i < state.nindexes; i++)
     {
@@ -176,7 +153,7 @@ compute_logical_group(ChecksumRelationItem *items, int n, ChecksumAlgo algo,
     logical_row_hasher_free(&state.hasher);
     pfree(state.indexes);
     pfree(state.index_valid);
-    pfree(state.accs);
+    pfree(state.aggs);
 
     pg_integrity_checksums_restore_user(&owner_ctx);
 
@@ -188,8 +165,7 @@ compute_logical_group(ChecksumRelationItem *items, int n, ChecksumAlgo algo,
  */
 static void
 add_group_results(ChecksumRelationItem *items, int n, uint64 *results,
-                  bool *skip, ChecksumLogicalAccum *logical_acc,
-                  ChecksumLogicalAccum64 *logical_acc64, uint32 *skipped)
+                  bool *skip, ChecksumAggregate *agg, uint32 *skipped)
 {
     int         i;
 
@@ -198,8 +174,7 @@ add_group_results(ChecksumRelationItem *items, int n, uint64 *results,
         if (skip[i])
             handle_skipped_relation(&items[i], skipped);
         else
-            add_relation_result(&items[i], results[i], NULL,
-                                logical_acc, logical_acc64);
+            add_relation_result(&items[i], results[i], agg);
     }
 }
 
@@ -215,9 +190,7 @@ add_group_results(ChecksumRelationItem *items, int n, uint64 *results,
  */
 static void
 compute_database_group_locked(ChecksumRelationItem *items, int n,
-                              ChecksumAlgo algo,
-                              ChecksumLogicalAccum *logical_acc,
-                              ChecksumLogicalAccum64 *logical_acc64,
+                              ChecksumAlgo algo, ChecksumAggregate *agg,
                               uint32 *skipped)
 {
     uint64     *results = palloc(sizeof(uint64) * n);
@@ -232,8 +205,7 @@ compute_database_group_locked(ChecksumRelationItem *items, int n,
     if (IsInParallelMode())
     {
         compute_logical_group(items, n, algo, results, skip);
-        add_group_results(items, n, results, skip, logical_acc,
-                          logical_acc64, skipped);
+        add_group_results(items, n, results, skip, agg, skipped);
         pfree(results);
         pfree(skip);
         return;
@@ -282,12 +254,10 @@ compute_database_group_locked(ChecksumRelationItem *items, int n,
     if (failed)
     {
         for (i = 0; i < n; i++)
-            compute_database_relation(&items[i], false, algo, NULL,
-                                      logical_acc, logical_acc64, skipped);
+            compute_database_relation(&items[i], false, algo, agg, skipped);
     }
     else
-        add_group_results(items, n, results, skip, logical_acc,
-                          logical_acc64, skipped);
+        add_group_results(items, n, results, skip, agg, skipped);
 
     pfree(results);
     pfree(skip);
@@ -302,15 +272,12 @@ compute_database_group_locked(ChecksumRelationItem *items, int n,
  */
 void
 compute_database_group(ChecksumRelationItem *items, int n, ChecksumAlgo algo,
-                       ChecksumLogicalAccum *logical_acc,
-                       ChecksumLogicalAccum64 *logical_acc64,
-                       uint32 *skipped)
+                       ChecksumAggregate *agg, uint32 *skipped)
 {
     if (!lock_relation_if_exists(items[0].reloid))
         return;
 
-    compute_database_group_locked(items, n, algo, logical_acc, logical_acc64,
-                                  skipped);
+    compute_database_group_locked(items, n, algo, agg, skipped);
 
     UnlockRelationOid(items[0].reloid, AccessShareLock);
 }

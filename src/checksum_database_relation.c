@@ -317,40 +317,47 @@ relation_identity_hash(Oid relid)
 /*
  * add_relation_result - fold one relation's checksum into the aggregate
  *
- * The accumulator is chosen by which pointer is set: logical_acc64 for
- * 64-bit logical scans, logical_acc for 32-bit logical scans, otherwise the
- * physical accumulator (which mixes in the relation OID).  Logical scans mix
- * in the qualified relation name instead; see relation_identity_hash().
+ * A physical aggregate (always CHECKSUM_AGG_XOR64) mixes in the relation
+ * OID.  Logical aggregates mix in the qualified relation name instead; see
+ * relation_identity_hash().
  */
 void
 add_relation_result(ChecksumRelationItem *item, uint64 rel_checksum,
-                    ChecksumAccum64 *acc, ChecksumLogicalAccum *logical_acc,
-                    ChecksumLogicalAccum64 *logical_acc64)
+                    ChecksumAggregate *agg)
 {
     Oid         relid = item->reloid;
 
     item->status = CHECKSUM_REL_OK;
     item->checksum = rel_checksum;
 
-    if (logical_acc64 != NULL)
-        logical_accum_add64(logical_acc64,
-                            combine_checksums_64(relation_identity_hash(relid),
-                                                 rel_checksum));
-    else if (logical_acc != NULL)
+    switch (agg->kind)
     {
-        /*
-         * The 32-bit accumulator takes a 32-bit item; fold the identity into
-         * it the same way, so a 32-bit database checksum also changes when
-         * rows move between tables.
-         */
-        uint64      item = combine_checksums_64(relation_identity_hash(relid),
-                                                (uint64) (uint32) rel_checksum);
+        case CHECKSUM_AGG_SUM64:
+            checksum_agg_add(agg,
+                             combine_checksums_64(relation_identity_hash(relid),
+                                                  rel_checksum));
+            break;
+        case CHECKSUM_AGG_SUM32:
+            {
+                /*
+                 * The 32-bit aggregate takes a 32-bit item; fold the identity
+                 * into it the same way, so a 32-bit database checksum also
+                 * changes when rows move between tables.
+                 */
+                uint64      folded;
 
-        logical_accum_add(logical_acc, (uint32) (item ^ (item >> 32)));
-    }
-    else
-        checksum_accum64_add(acc, combine_checksums_64(rel_checksum,
+                folded = combine_checksums_64(relation_identity_hash(relid),
+                                              (uint64) (uint32) rel_checksum);
+                checksum_agg_add(agg, (uint32) (folded ^ (folded >> 32)));
+                break;
+            }
+        case CHECKSUM_AGG_XOR64:
+            checksum_agg_add(agg, combine_checksums_64(rel_checksum,
                                                        (uint64) relid));
+            break;
+        case CHECKSUM_AGG_XOR32:
+            elog(ERROR, "unexpected aggregate kind for a database checksum");
+    }
 }
 
 /*
@@ -405,9 +412,7 @@ lock_relation_if_exists(Oid relid)
  */
 static void
 compute_database_relation_locked(ChecksumRelationItem *item, bool physical,
-                                 ChecksumAlgo algo, ChecksumAccum64 *acc,
-                                 ChecksumLogicalAccum *logical_acc,
-                                 ChecksumLogicalAccum64 *logical_acc64,
+                                 ChecksumAlgo algo, ChecksumAggregate *agg,
                                  uint32 *skipped)
 {
     Oid         relid = item->reloid;
@@ -433,8 +438,7 @@ compute_database_relation_locked(ChecksumRelationItem *item, bool physical,
         if (skip)
             handle_skipped_relation(item, skipped);
         else
-            add_relation_result(item, rel_checksum, acc, logical_acc,
-                                logical_acc64);
+            add_relation_result(item, rel_checksum, agg);
         return;
     }
 #endif
@@ -459,8 +463,7 @@ compute_database_relation_locked(ChecksumRelationItem *item, bool physical,
                               &skip);
 
         if (!skip)
-            add_relation_result(item, rel_checksum, acc, logical_acc,
-                                logical_acc64);
+            add_relation_result(item, rel_checksum, agg);
 
         /* Commit the inner transaction, return to outer xact context */
         ReleaseCurrentSubTransaction();
@@ -566,9 +569,7 @@ compute_database_relation_locked(ChecksumRelationItem *item, bool physical,
  */
 void
 compute_database_relation(ChecksumRelationItem *item, bool physical,
-                          ChecksumAlgo algo, ChecksumAccum64 *acc,
-                          ChecksumLogicalAccum *logical_acc,
-                          ChecksumLogicalAccum64 *logical_acc64,
+                          ChecksumAlgo algo, ChecksumAggregate *agg,
                           uint32 *skipped)
 {
     Oid         heapoid = InvalidOid;
@@ -583,8 +584,7 @@ compute_database_relation(ChecksumRelationItem *item, bool physical,
 
     if (lock_relation_if_exists(item->reloid))
     {
-        compute_database_relation_locked(item, physical, algo, acc,
-                                         logical_acc, logical_acc64, skipped);
+        compute_database_relation_locked(item, physical, algo, agg, skipped);
 
         UnlockRelationOid(item->reloid, AccessShareLock);
     }
@@ -602,9 +602,8 @@ compute_database_relation(ChecksumRelationItem *item, bool physical,
  */
 void
 compute_database_items(ChecksumRelationItem *items, uint32 start, uint32 end,
-                       bool physical, ChecksumAlgo algo, ChecksumAccum64 *acc,
-                       ChecksumLogicalAccum *logical_acc,
-                       ChecksumLogicalAccum64 *logical_acc64, uint32 *skipped)
+                       bool physical, ChecksumAlgo algo,
+                       ChecksumAggregate *agg, uint32 *skipped)
 {
     uint32      i;
 
@@ -617,11 +616,11 @@ compute_database_items(ChecksumRelationItem *items, uint32 start, uint32 end,
         {
             Assert(!physical);
             compute_database_group(&items[i], (int) items[i].group_size, algo,
-                                   logical_acc, logical_acc64, skipped);
+                                   agg, skipped);
         }
         else
-            compute_database_relation(&items[i], physical, algo, acc,
-                                      logical_acc, logical_acc64, skipped);
+            compute_database_relation(&items[i], physical, algo, agg,
+                                      skipped);
 
         checksum_progress_relations_finished(items[i].group_size);
 

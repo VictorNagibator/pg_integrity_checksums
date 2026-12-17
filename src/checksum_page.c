@@ -564,7 +564,7 @@ PG_FUNCTION_INFO_V1(pg_cell_checksum_algo);
 Datum
 pg_cell_checksum_algo(PG_FUNCTION_ARGS)
 {
-    ChecksumAlgo         algorithm;
+    ChecksumAlgo algorithm;
     uint64      checksum;
 
     algorithm = checksum_algorithm(PG_GETARG_TEXT_PP(3));

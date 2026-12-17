@@ -379,7 +379,7 @@ func (s *Server) compareSequences(ctx context.Context, _ *mcp.CallToolRequest, i
 			return nil, nil, fmt.Errorf("%s: %w", tag, err)
 		}
 		if !ok {
-			return nil, nil, fmt.Errorf("%s: extension %s has no pg_sequence_logical_checksum (needs 2.9.0 or later)", tag, cs.ExtensionVersion)
+			return nil, nil, fmt.Errorf("%s: extension %s has no pg_sequence_logical_checksum (needs %s or later)", tag, cs.ExtensionVersion, pgdb.SequenceMinExtension)
 		}
 		seqs, err := cs.Sequences(ctx, s.cfg.Scope)
 		if err != nil {

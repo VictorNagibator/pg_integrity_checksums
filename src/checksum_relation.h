@@ -51,8 +51,7 @@ extern bool pg_index_logical_scan_init(Oid indexoid, Snapshot snapshot,
 extern void pg_index_logical_scan_blocks(IndexLogicalScanState *scanstate,
                                          ChecksumBlockSource *src,
                                          ChecksumAlgo algo,
-                                         ChecksumLogicalAccum *acc32,
-                                         ChecksumLogicalAccum64 *acc64);
+                                         ChecksumAggregate *agg);
 extern void pg_index_logical_scan_end(IndexLogicalScanState *scanstate);
 extern bool pg_index_logical_row_hash(IndexLogicalScanState *scanstate,
                                       HeapTuple tuple, ChecksumAlgo algo,
@@ -61,10 +60,7 @@ extern bool pg_index_logical_row_hash(IndexLogicalScanState *scanstate,
 /* Database relation-range aggregation shared with the parallel scan. */
 extern void compute_database_items(ChecksumRelationItem *items, uint32 start,
                                    uint32 end, bool physical, ChecksumAlgo algo,
-                                   ChecksumAccum64 *acc,
-                                   ChecksumLogicalAccum *logical_acc,
-                                   ChecksumLogicalAccum64 *logical_acc64,
-                                   uint32 *skipped);
+                                   ChecksumAggregate *agg, uint32 *skipped);
 
 /* Table checksum implementations shared with the database scan. */
 /*

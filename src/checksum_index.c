@@ -84,12 +84,8 @@ logical_accum_add_algo(ChecksumAlgo algo, ChecksumLogicalAccum *acc32,
 }
 
 /*-------------------------------------------------------------------------
- * INDEX LEVEL FUNCTIONS (Physical and Logical)
+ * Index checksums (physical and logical)
  *-------------------------------------------------------------------------
- */
-
-/*
- * Index Support Functions
  */
 
 /*
@@ -111,17 +107,17 @@ index_supports_checksum(Oid amoid)
 }
 
 /*-------------------------------------------------------------------------
- * Physical Index Checksum Functions
+ * Physical index checksums
  *-------------------------------------------------------------------------
  */
 
 /*
  * pg_index_physical_checksum - SQL function for physical index checksums
  *
- * Public interface for computing physical index checksums.
- * Supports all major index types. Returns NULL for unsupported index types.
- * Partitioned indexes are aggregated over their leaf indexes.  Empty indexes are still distinguished by
- * their relation and storage identity.
+ * Hashes the index pages of the access methods index_supports_checksum()
+ * accepts and returns NULL for any other.  Partitioned indexes are
+ * aggregated over their leaf indexes.  Empty indexes are still distinguished
+ * by their relation and storage identity.
  */
 PG_FUNCTION_INFO_V1(pg_index_physical_checksum);
 
@@ -327,7 +323,7 @@ pg_index_physical_checksum_calc(Oid indexoid, bool check_privileges,
 }
 
 /*-------------------------------------------------------------------------
- * Logical Index Checksum Functions
+ * Logical index checksums
  *-------------------------------------------------------------------------
  */
 

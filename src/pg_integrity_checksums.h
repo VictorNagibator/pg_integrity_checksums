@@ -9,9 +9,10 @@
  * relation OIDs, heap TIDs and type OIDs.
  *
  * The default SQL functions use FNV-1a 32-bit hashes, matching the original
- * 2.x baselines.  Generic algorithm overloads expose FNV-1a 32-bit and
- * 64-bit digests.  Page-level checksums remain PostgreSQL's built-in 16-bit
- * page checksum and are not affected by the generic hash API.
+ * 2.x baselines.  Generic algorithm overloads take the algorithm by name
+ * (fnv32, fnv64, crc32c or xxh3) and return the digest as bytea.  Page-level
+ * checksums remain PostgreSQL's built-in 16-bit page checksum and are not
+ * affected by the generic hash API.
  *
  * CHECKSUM TYPES:
  * 1. Physical Checksums: Depend on physical storage layout
@@ -84,8 +85,10 @@ extern Datum pg_database_logical_checksum(PG_FUNCTION_ARGS);
 extern Datum pg_data_checksum(PG_FUNCTION_ARGS);
 extern Datum pg_text_checksum(PG_FUNCTION_ARGS);
 
-/* Generic algorithm overloads.  Each accepts an algorithm name as its last
- * text argument: "fnv32" or "fnv64". */
+/*
+ * Generic algorithm overloads.  Each accepts an algorithm name as a text
+ * argument: "fnv32", "fnv64", "crc32c" or "xxh3" (see checksum_algorithm()).
+ */
 extern Datum pg_data_checksum_algo(PG_FUNCTION_ARGS);
 extern Datum pg_text_checksum_algo(PG_FUNCTION_ARGS);
 extern Datum pg_cell_checksum_algo(PG_FUNCTION_ARGS);

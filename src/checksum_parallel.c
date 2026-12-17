@@ -29,7 +29,7 @@
 #include "checksum_relation.h"
 
 /*-------------------------------------------------------------------------
- * PARALLEL SCAN IMPLEMENTATION
+ * Parallel scan implementation
  *-------------------------------------------------------------------------
  *
  * The serial block-range helpers live in checksum_scan.c.  This module

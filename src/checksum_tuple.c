@@ -24,7 +24,7 @@
 #include "checksum_tuple.h"
 
 /*-------------------------------------------------------------------------
- * TUPLE LEVEL FUNCTIONS (Physical and Logical)
+ * Tuple checksums (physical and logical)
  *-------------------------------------------------------------------------
  */
 
@@ -393,7 +393,7 @@ pg_tuple_physical_checksum_algo(PG_FUNCTION_ARGS)
 }
 
 /*-------------------------------------------------------------------------
- * Logical Tuple Checksum
+ * Logical tuple checksums
  *-------------------------------------------------------------------------
  */
 

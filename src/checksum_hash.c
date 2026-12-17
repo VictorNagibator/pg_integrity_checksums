@@ -194,7 +194,7 @@ pg_checksum_bigint(PG_FUNCTION_ARGS)
 }
 
 /*-------------------------------------------------------------------------
- * Order-Independent Aggregation
+ * Order-independent aggregation
  *-------------------------------------------------------------------------
  */
 

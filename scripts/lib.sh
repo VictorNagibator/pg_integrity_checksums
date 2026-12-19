@@ -64,10 +64,12 @@ build_extension() {
     grep -E 'warning:' "$log" >&2 || true
 }
 
-# init_cluster INSTALL DATADIR
+# init_cluster INSTALL DATADIR [INITDB OPTION...]
 init_cluster() {
-    "$1/bin/initdb" -D "$2" -U postgres -A trust -E UTF8 --locale=C --no-sync >"$2.initdb.log" 2>&1 ||
-        { cat "$2.initdb.log" >&2; die "initdb failed"; }
+    local install="$1" data="$2"
+    shift 2
+    "$install/bin/initdb" -D "$data" -U postgres -A trust -E UTF8 --locale=C --no-sync "$@" >"$data.initdb.log" 2>&1 ||
+        { cat "$data.initdb.log" >&2; die "initdb failed"; }
 }
 
 # start_cluster INSTALL DATADIR - start the server, with its socket in

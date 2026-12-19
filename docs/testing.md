@@ -106,6 +106,31 @@ Physical checksums are storage- and architecture-dependent by design.
     retried per relation, so strict mode names it and `strict = off` skips
     only that index
 
+### Golden values
+
+Logical checksum values are a compatibility boundary, and the regression tests
+do not pin all of them: most compare values with each other, so a mistake that
+changes every value the same way passes.  `scripts/golden.sh` compares the
+values themselves with another revision:
+
+```bash
+scripts/golden.sh              # working tree against its merge base with main
+scripts/golden.sh v2.10.0      # against a release
+```
+
+It builds both, creates the objects of `test/golden/setup.sql` (types, storage,
+partitions, index access methods, sequences) in a temporary cluster and runs
+`test/golden/run.sql` with each build on a copy of the same data directory:
+every function, algorithm and mode, serially and with 4 workers.  It lists the
+values that differ and then exits with 1.  Like `scripts/dev.sh` it needs no
+server and no `sudo`, and takes about half a minute.
+
+The Golden values workflow runs it on pull requests.  When a change of values
+is intended, describe it in `Changes` and `docs/upgrading.md` and give the pull
+request the `changes-values` label: the differences are still listed, but do
+not fail the check.  If CI Gate had already failed, re-run it after the new
+check has passed.
+
 ### Static analysis and Valgrind
 
 `clang-tidy` reads `.clang-tidy` from the repository root.  Give it the
@@ -172,6 +197,7 @@ push when the files it tests change.
 |---|---|---|
 | CI | PRs, `main`, nightly | Regression and TAP tests on Linux x86_64 and arm64, macOS arm64, Windows x64 (MinGW), FreeBSD amd64 and (nightly) arm64 |
 | Quality | PRs, `main`, nightly | Coverage (regression tests, uploaded to Codecov) and an ASAN/UBSAN build running every regression test except `parallel` |
+| Golden values | PRs | `scripts/golden.sh` against the target branch on PostgreSQL 12 and 19: fails when a checksum value changes, unless the PR is labelled `changes-values` |
 | CodeQL | every PR and `main` push, weekly | Static analysis of the C and Go sources |
 | C analysis | PRs, `main`, nightly | `clang-tidy` (`.clang-tidy`) against PostgreSQL 12 and 19 headers; nightly, by hand and on PRs labelled `valgrind`, every regression test under Valgrind memcheck on a PostgreSQL 19 built with `USE_VALGRIND` |
 | Big-endian | weekly, manual | Fixed logical baselines (arrays, ranges, multiranges, composites, enums, numeric, text) on s390x (QEMU, PostgreSQL 16) |

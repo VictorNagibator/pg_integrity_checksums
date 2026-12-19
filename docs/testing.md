@@ -193,6 +193,13 @@ job) does not run.  CI, Quality and CLI Integration run all of 12 to 19 on every
 nightly and when started by hand.  A workflow only runs on a pull request or
 push when the files it tests change.
 
+Linux jobs get PostgreSQL from the `setup-postgres` action
+(`.github/actions/setup-postgres`): the release pinned in
+`.github/scripts/pg-source-ref.sh`, built by `.github/scripts/build-postgres.sh`
+in one of four variants (plain, assertions, ASAN/UBSAN, Valgrind) and cached.
+Jobs that use the same version and variant share the cache entry, and a change
+of the pinned release or of the build scripts makes a new one.
+
 | Workflow | When | What |
 |---|---|---|
 | CI | PRs, `main`, nightly | Regression and TAP tests on Linux x86_64 and arm64, macOS arm64, Windows x64 (MinGW), FreeBSD amd64 and (nightly) arm64 |

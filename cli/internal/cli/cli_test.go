@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -239,5 +240,25 @@ func TestOutputWriterKeepsReportUntilFirstWrite(t *testing.T) {
 	closeW()
 	if got, _ := os.ReadFile(old); string(got) != "new" {
 		t.Fatalf("written run must replace the report, got %q", got)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+// A text report that cannot be written is an error, like a JSON one.
+func TestTextReportWriteError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.json")
+	writeBaseline(t, path, nil)
+	for _, args := range [][]string{
+		{"diff", path, path},
+		{"diff", "--format", "json", path, path},
+		{"show", path},
+	} {
+		var errOut strings.Builder
+		if code := Run(context.Background(), args, failingWriter{}, &errOut); code != 2 || !strings.Contains(errOut.String(), "no space left") {
+			t.Errorf("%v: code=%d err=%s", args, code, errOut.String())
+		}
 	}
 }

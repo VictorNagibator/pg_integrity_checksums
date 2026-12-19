@@ -152,22 +152,26 @@ func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			return commandError(stderr, err)
 		}
 	} else {
-		fmt.Fprintf(stdout, "extension: %s\n", info.ExtensionVersion)
-		fmt.Fprintf(stdout, "postgres: %d\n", info.PostgresVersion)
-		fmt.Fprintf(stdout, "database: %s\n", info.Database)
-		fmt.Fprintf(stdout, "current_user: %s\n", info.CurrentUser)
-		fmt.Fprintf(stdout, "objects_in_default_scope: %d\n", len(items))
-		fmt.Fprintf(stdout, "preflight_problems: %d\n", problems)
-		if *verbose {
-			for _, item := range items {
-				line := fmt.Sprintf("%-5s %s.%s", item.Kind, item.Schema, item.Name)
-				if item.Reason != "" {
-					line += " WARN " + item.Reason
-				} else {
-					line += " OK"
+		if err := writeText(stdout, func(w io.Writer) {
+			fmt.Fprintf(w, "extension: %s\n", info.ExtensionVersion)
+			fmt.Fprintf(w, "postgres: %d\n", info.PostgresVersion)
+			fmt.Fprintf(w, "database: %s\n", info.Database)
+			fmt.Fprintf(w, "current_user: %s\n", info.CurrentUser)
+			fmt.Fprintf(w, "objects_in_default_scope: %d\n", len(items))
+			fmt.Fprintf(w, "preflight_problems: %d\n", problems)
+			if *verbose {
+				for _, item := range items {
+					line := fmt.Sprintf("%-5s %s.%s", item.Kind, item.Schema, item.Name)
+					if item.Reason != "" {
+						line += " WARN " + item.Reason
+					} else {
+						line += " OK"
+					}
+					fmt.Fprintln(w, line)
 				}
-				fmt.Fprintln(stdout, line)
 			}
+		}); err != nil {
+			return commandError(stderr, err)
 		}
 	}
 	if *strict && problems > 0 {

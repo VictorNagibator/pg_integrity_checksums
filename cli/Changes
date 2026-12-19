@@ -21,6 +21,10 @@ Unreleased
       after its first space, and a URL that cannot be parsed.  init writes
       the config file with mode 0600 when --dsn is a connection string
       rather than env:NAME.
+    - Fix: a text report that cannot be written (a full disk, say) is an
+      error with exit code 2, as it was for json and junit.  verify, diff,
+      compare, show and doctor exited as if the report were complete.
+      compare opens --output before it compares, not after.
 
 0.8.1   2026-12-16
 

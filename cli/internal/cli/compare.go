@@ -135,6 +135,13 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		ExcludeTables:  excludeTables,
 		IncludeSystem:  *includeSystem,
 	}
+	// Opened first, so that a bad path fails before a long comparison.
+	out, closeOutput, err := outputWriter(stdout, *outputPath)
+	if err != nil {
+		return commandError(stderr, err)
+	}
+	defer closeOutput()
+
 	connect := pgdb.ConnectOptions{Timeout: *connectTimeout, ApplicationName: *applicationName}
 	sideOpts := pgdb.SideOptions{Workers: *workers, Timeout: *timeout}
 
@@ -183,11 +190,6 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return commandError(stderr, err)
 	}
 
-	out, closeOutput, err := outputWriter(stdout, *outputPath)
-	if err != nil {
-		return commandError(stderr, err)
-	}
-	defer closeOutput()
 	if report.Summary.Tables == 0 && len(schemas)+len(tables) > 0 {
 		return commandError(stderr, errors.New("no table of either database matches the scope"))
 	}
@@ -196,7 +198,9 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return commandError(stderr, err)
 		}
 	} else {
-		writeCompareText(out, report, *showOK)
+		if err := writeText(out, func(w io.Writer) { writeCompareText(w, report, *showOK) }); err != nil {
+			return commandError(stderr, err)
+		}
 	}
 	if !*noFail && report.Summary.HasDifferences() {
 		return 1

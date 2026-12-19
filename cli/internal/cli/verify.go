@@ -179,8 +179,12 @@ func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			return commandError(stderr, err)
 		}
 	} else {
-		writeChangesText(out, changes, *showOK)
-		writeSummary(out, summary)
+		if err := writeText(out, func(w io.Writer) {
+			writeChangesText(w, changes, *showOK)
+			writeSummary(w, summary)
+		}); err != nil {
+			return commandError(stderr, err)
+		}
 	}
 
 	if baseline.FailOn(summary, failOn) {

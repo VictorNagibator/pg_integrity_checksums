@@ -88,6 +88,14 @@ func runShow(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
+	if err := writeText(stdout, func(w io.Writer) { writeShowText(w, b, showObjects) }); err != nil {
+		return commandError(stderr, err)
+	}
+	return 0
+}
+
+// writeShowText prints the metadata of a baseline and, optionally, its objects.
+func writeShowText(w io.Writer, b *baseline.Baseline, showObjects bool) {
 	ok, skipped := 0, 0
 	for _, o := range b.Objects {
 		if o.Status == baseline.StatusOK {
@@ -96,20 +104,20 @@ func runShow(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			skipped++
 		}
 	}
-	fmt.Fprintf(stdout, "format: %s\n", b.Format)
+	fmt.Fprintf(w, "format: %s\n", b.Format)
 	if b.BaselineID != "" {
-		fmt.Fprintf(stdout, "baseline_id: %s\n", b.BaselineID)
+		fmt.Fprintf(w, "baseline_id: %s\n", b.BaselineID)
 	}
-	fmt.Fprintf(stdout, "created_at: %s\n", b.CreatedAt)
-	fmt.Fprintf(stdout, "kind: %s\n", b.Kind)
-	fmt.Fprintf(stdout, "extension: %s\n", b.ExtensionVersion)
-	fmt.Fprintf(stdout, "postgres: %d\n", b.PostgresVersion)
-	fmt.Fprintf(stdout, "database: %s\n", b.Database)
+	fmt.Fprintf(w, "created_at: %s\n", b.CreatedAt)
+	fmt.Fprintf(w, "kind: %s\n", b.Kind)
+	fmt.Fprintf(w, "extension: %s\n", b.ExtensionVersion)
+	fmt.Fprintf(w, "postgres: %d\n", b.PostgresVersion)
+	fmt.Fprintf(w, "database: %s\n", b.Database)
 	if b.Kind == baseline.KindPhysical {
-		fmt.Fprintf(stdout, "system_identifier: %s\n", b.SystemIdentifier)
-		fmt.Fprintf(stdout, "database_oid: %d\n", b.DatabaseOID)
+		fmt.Fprintf(w, "system_identifier: %s\n", b.SystemIdentifier)
+		fmt.Fprintf(w, "database_oid: %d\n", b.DatabaseOID)
 	}
-	fmt.Fprintf(stdout, "objects: %d (ok=%d skipped=%d)\n", len(b.Objects), ok, skipped)
+	fmt.Fprintf(w, "objects: %d (ok=%d skipped=%d)\n", len(b.Objects), ok, skipped)
 	if showObjects {
 		for _, o := range b.Objects {
 			line := fmt.Sprintf("%-5s %s.%s", o.Kind, o.Schema, o.Name)
@@ -123,8 +131,7 @@ func runShow(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			if o.Reason != "" {
 				line += " reason=" + o.Reason
 			}
-			fmt.Fprintln(stdout, line)
+			fmt.Fprintln(w, line)
 		}
 	}
-	return 0
 }

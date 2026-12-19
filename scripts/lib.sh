@@ -11,6 +11,23 @@ die() {
     exit 1
 }
 
+# local_pg_config BUILD - pg_config of a build in .tools/pg<BUILD>, where BUILD
+# is a major version or <major>-<variant>.  .tools/ is ignored by git and kept
+# in the main checkout only, so a worktree uses the one there.
+local_pg_config() {
+    local build="$1" major variant common prefix
+    [[ "$build" =~ ^[0-9]+(-[a-z]+)?$ ]] ||
+        die "--pg takes a major version or <major>-<variant>, such as 12 or 19-cassert"
+    major="${build%%-*}"
+    variant=plain
+    if [ "$build" != "$major" ]; then variant="${build#*-}"; fi
+    common="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir)"
+    prefix="$(dirname "$common")/.tools/pg$build"
+    [ -x "$prefix/bin/pg_config" ] ||
+        die "no PostgreSQL in $prefix; build it with: bash .github/scripts/build-postgres.sh $major $variant $prefix"
+    echo "$prefix/bin/pg_config"
+}
+
 # Path of the pg_config to use: $PG_CONFIG, the one on PATH, or the default of
 # run_tests.sh.
 find_pg_config() {

@@ -18,6 +18,7 @@ make installcheck REGRESS=types          # one regression test
 make installcheck enable_tap_tests=yes PROVE=prove                          # + TAP tests (IPC::Run)
 make installcheck enable_tap_tests=yes PROVE=prove PROVE_TESTS=test/t/008_strict.pl  # one TAP test
 scripts/dev.sh [--tap] [test ...]        # same on a throwaway server and install copy: no sudo, no running server; tests are names or test/t/*.pl
+scripts/dev.sh --pg 12 [test ...]        # with the build in .tools/pg12; also 19-cassert (assertions), and for golden.sh
 ./run_tests.sh                           # clean, build, install (via sudo), start server if needed, test
 python3 .github/scripts/check_release_metadata.py   # version files agree
 scripts/golden.sh [BASE]                 # every checksum value, working tree vs BASE (default: merge base with main); needs no server

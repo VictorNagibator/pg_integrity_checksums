@@ -6,6 +6,8 @@
 #   scripts/dev.sh test/t/008_strict.pl     this TAP test
 #   scripts/dev.sh --tap                    every regression and TAP test
 #   scripts/dev.sh --psql                   no tests: psql with the extension
+#   scripts/dev.sh --pg 12 [...]            with the build in .tools/pg12
+#   scripts/dev.sh --pg 19-cassert [...]    with the one in .tools/pg19-cassert
 #
 # Needs no sudo and no running server, and leaves the PostgreSQL install and
 # the working tree alone: everything happens in a temporary directory, which is
@@ -16,6 +18,7 @@
 #                 ~/postgres-custom/bin/pg_config)
 #   TAP_PERL_DIR  src/test/perl of the matching PostgreSQL source, for TAP
 #                 tests with an install built without --enable-tap-tests
+#                 (default: tap-perl/ of the install, if it is there)
 #   JOBS          build parallelism (default: number of CPUs)
 #   KEEP          set to "yes" to keep the temporary directory
 set -euo pipefail
@@ -32,8 +35,15 @@ regress=()
 tap=()
 all_tap=no
 psql=no
-for arg in "$@"; do
+while [ "$#" -gt 0 ]; do
+    arg="$1"
+    shift
     case "$arg" in
+        --pg)
+            [ "$#" -gt 0 ] || die "--pg needs a version"
+            PG_CONFIG="$(local_pg_config "$1")"
+            shift
+            ;;
         --tap) all_tap=yes ;;
         --psql) psql=yes ;;
         -h | --help) usage; exit 0 ;;
@@ -90,7 +100,10 @@ elif [ "${#tap[@]}" -gt 0 ]; then
 fi
 if [ "$all_tap" = yes ] || [ "${#tap[@]}" -gt 0 ]; then
     pgxs_mk="$("$work/pg/bin/pg_config" --pgxs)" # .../pgxs/src/makefiles/pgxs.mk
-    perl_dir="${TAP_PERL_DIR:-${pgxs_mk%/makefiles/pgxs.mk}/test/perl}"
+    perl_dir="${pgxs_mk%/makefiles/pgxs.mk}/test/perl"
+    # Left by .github/scripts/build-postgres.sh.
+    if [ -d "$work/pg/tap-perl" ]; then perl_dir="$work/pg/tap-perl"; fi
+    perl_dir="${TAP_PERL_DIR:-$perl_dir}"
     [ -d "$perl_dir" ] ||
         die "$pg_config was built without --enable-tap-tests: set TAP_PERL_DIR to src/test/perl of its source"
     args+=(enable_tap_tests=yes PROVE=prove PROVE_FLAGS="-I $perl_dir")

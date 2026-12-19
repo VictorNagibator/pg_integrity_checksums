@@ -204,6 +204,14 @@ that toolchain has a vulnerability the CLI can reach.
 Tags are created from `main` after its CI is green.  The extension and the
 CLI are released independently.
 
+The release workflows check that before they publish anything
+(`.github/scripts/release-gate.sh`): every workflow that ran for the tagged
+commit on `main` must have succeeded, and so must the newest run, on that
+commit or an ancestor, of CI and Quality for the extension, and of CLI and CLI
+Integration for the CLI.  Runs still in progress are waited for.  After a
+failure that is not the code's fault, re-run the failed workflow, then the
+failed jobs of the release workflows.
+
 ### Extension (`vX.Y.Z`)
 
 1. In a `release/X.Y.Z` branch:

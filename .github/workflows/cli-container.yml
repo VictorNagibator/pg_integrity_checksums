@@ -15,8 +15,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    name: Release gate
+    # A manual run from a branch publishes only a branch-named image.
+    if: github.ref_type == 'tag'
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/release-gate.yml
+    with:
+      required: cli.yml cli-integration.yml
+
   image:
     name: Build CLI image
+    needs: gate
+    if: >-
+      !cancelled() &&
+      (github.ref_type != 'tag' || needs.gate.result == 'success')
     permissions:
       contents: read
       packages: write

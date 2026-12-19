@@ -1,0 +1,37 @@
+# Called by the workflows that publish a release: passes when the CI of the
+# tagged commit is green (see .github/scripts/release-gate.sh).
+name: Release Gate
+
+on:
+  workflow_call:
+    inputs:
+      required:
+        description: Workflow files that must have passed, separated by spaces
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: CI of the tagged commit
+    runs-on: ubuntu-26.04
+    # Waits for CI still running when main and the tag are pushed together.
+    timeout-minutes: 120
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Check the CI runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REQUIRED: ${{ inputs.required }}
+        run: bash .github/scripts/release-gate.sh

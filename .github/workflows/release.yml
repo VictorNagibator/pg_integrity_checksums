@@ -27,8 +27,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    name: Release gate
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/release-gate.yml
+    with:
+      required: ci.yml quality.yml
+
   release:
     name: Package and publish
+    needs: gate
     permissions:
       contents: write
     runs-on: ubuntu-26.04

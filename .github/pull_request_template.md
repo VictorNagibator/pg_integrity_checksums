@@ -13,7 +13,7 @@ Closes #
 ## Checksum values
 
 - [ ] Checksum values do not change
-- [ ] Checksum values change (explain which, and why it cannot wait for a major release)
+- [ ] Checksum values change (explain which, and why it cannot wait for a major release; add the `changes-values` label)
 
 ## How it was tested
 

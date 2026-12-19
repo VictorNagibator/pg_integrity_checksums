@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -438,5 +439,52 @@ func TestValidateRejectsDuplicateObject(t *testing.T) {
 	err := b.Validate()
 	if err == nil || !strings.Contains(err.Error(), `duplicate table "public"."t"`) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestSaveKeepsLinkAndMode(t *testing.T) {
+	dir := t.TempDir()
+	path, link := filepath.Join(dir, "a.json"), filepath.Join(dir, "link.json")
+	b := New("0.1.0", KindLogical, "2.9.0", 160009, "app", testScope(), nil)
+	if err := Save(path, b, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, link); err != nil {
+		t.Skipf("cannot create a symbolic link: %v", err)
+	}
+	b.Database = "other"
+	if err := Save(link, b, nil); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced: %v %v", info, err)
+	}
+	loaded, err := Load(path)
+	if err != nil || loaded.Database != "other" {
+		t.Fatalf("the target was not updated: %v", err)
+	}
+	if info, _ := os.Stat(path); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode changed to %o", info.Mode().Perm())
+	}
+}
+
+func TestLoadRejectsTrailingData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.json")
+	b := New("0.1.0", KindLogical, "2.9.0", 160009, "app", testScope(), nil)
+	if err := Save(path, b, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, "garbage"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("trailing data accepted")
 	}
 }

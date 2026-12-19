@@ -262,3 +262,24 @@ func TestTextReportWriteError(t *testing.T) {
 		}
 	}
 }
+
+// --output through a link must not overwrite the baseline it points to.
+func TestOutputDoesNotOverwriteLinkedInput(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.json")
+	writeBaseline(t, path, nil)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(path, link); err != nil {
+		t.Skipf("cannot create a symbolic link: %v", err)
+	}
+	if code, _, errOut := runCLI("diff", "--output", link, path, path); code != 2 || !strings.Contains(errOut, "must not overwrite") {
+		t.Fatalf("code=%d err=%s", code, errOut)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Fatal("the baseline was overwritten")
+	}
+}

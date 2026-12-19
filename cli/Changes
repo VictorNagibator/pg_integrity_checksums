@@ -25,6 +25,12 @@ Unreleased
       error with exit code 2, as it was for json and junit.  verify, diff,
       compare, show and doctor exited as if the report were complete.
       compare opens --output before it compares, not after.
+    - Fix: --output refuses a link to the baseline.  Only the same path was
+      refused, so a report written through a link overwrote the baseline.
+    - Fix: update and capture write through a symbolic link instead of
+      replacing it with a file, and keep the permissions of the file they
+      replace; they reset them to 0644.
+    - Fix: a baseline file with data after the JSON document is invalid.
 
 0.8.1   2026-12-16
 

@@ -398,6 +398,9 @@ func Load(path string) (*Baseline, error) {
 	if err := dec.Decode(&b); err != nil {
 		return nil, fmt.Errorf("parse baseline: %w", err)
 	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("parse baseline: unexpected data after the JSON document")
+	}
 	b.Scope = normalizeScope(b.Scope)
 	if err := b.Validate(); err != nil {
 		return nil, err
@@ -423,6 +426,19 @@ func Save(path string, b *Baseline, stdout io.Writer) error {
 		return err
 	}
 
+	// Replace the file a symbolic link points to, not the link, and keep the
+	// permissions of an existing file.
+	compress := strings.HasSuffix(path, ".gz")
+	mode := os.FileMode(0o644)
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		mode = info.Mode().Perm()
+	}
+
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".pgics-baseline-*")
 	if err != nil {
@@ -430,11 +446,11 @@ func Save(path string, b *Baseline, stdout io.Writer) error {
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o644); err != nil {
+	if err := tmp.Chmod(mode); err != nil {
 		tmp.Close()
 		return err
 	}
-	if strings.HasSuffix(path, ".gz") {
+	if compress {
 		gz := gzip.NewWriter(tmp)
 		if _, err := gz.Write(data); err != nil {
 			gz.Close()

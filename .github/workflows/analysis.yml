@@ -18,6 +18,9 @@ on:
       - "src/**"
       - "third_party/**"
       - ".clang-tidy"
+      - ".github/actions/setup-postgres/**"
+      - ".github/scripts/*postgres.sh"
+      - ".github/scripts/pg-*.sh"
       - ".github/workflows/analysis.yml"
   pull_request:
     branches: [ main ]
@@ -26,6 +29,9 @@ on:
       - "src/**"
       - "third_party/**"
       - ".clang-tidy"
+      - ".github/actions/setup-postgres/**"
+      - ".github/scripts/*postgres.sh"
+      - ".github/scripts/pg-*.sh"
       - ".github/workflows/analysis.yml"
   schedule:
     - cron: '45 1 * * *'
@@ -54,34 +60,26 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install clang-tidy and build dependencies
+      - name: Install clang-tidy
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-tidy build-essential bison flex
+          sudo apt-get install -y clang-tidy
           clang-tidy --version
 
-      # Only configure and the generated headers: clang-tidy needs the
-      # server include tree, not a server.
-      - name: Prepare PostgreSQL ${{ matrix.pg }} headers
-        run: |
-          PG_REF="$(bash .github/scripts/pg-source-ref.sh "${{ matrix.pg }}")"
-          curl -sSfL -o pg.tar.gz \
-            "https://github.com/postgres/postgres/archive/${PG_REF}.tar.gz"
-          mkdir pgsrc
-          tar -xzf pg.tar.gz -C pgsrc --strip-components=1
-          cd pgsrc
-          ./configure --without-icu --without-readline --without-zlib --without-llvm \
-            CFLAGS="$(bash ../.github/scripts/pg-cflags.sh "${{ matrix.pg }}")"
-          make -C src/backend generated-headers
+      - name: Set up PostgreSQL ${{ matrix.pg }}
+        uses: ./.github/actions/setup-postgres
+        with:
+          version: ${{ matrix.pg }}
 
       # USE_ASSERT_CHECKING lets the analyzer use Assert() as a fact.
       - name: clang-tidy
         run: |
           status=0
+          server_headers="$(pg_config --includedir-server)"
           for f in src/*.c; do
             clang-tidy --quiet "$f" -- \
               -std=gnu17 -DUSE_ASSERT_CHECKING \
-              -Ipgsrc/src/include -Ithird_party -Isrc || status=1
+              -I"$server_headers" -Ithird_party -Isrc || status=1
           done
           exit "$status"
 
@@ -101,44 +99,29 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Valgrind and build dependencies
+      - name: Install Valgrind
         run: |
           sudo apt-get update
-          sudo apt-get install -y valgrind build-essential bison flex
+          sudo apt-get install -y valgrind
           valgrind --version
 
-      - name: Build PostgreSQL 19 with USE_VALGRIND
-        run: |
-          PG_REF="$(bash .github/scripts/pg-source-ref.sh 19)"
-          curl -sSfL -o pg.tar.gz \
-            "https://github.com/postgres/postgres/archive/${PG_REF}.tar.gz"
-          mkdir pgsrc
-          tar -xzf pg.tar.gz -C pgsrc --strip-components=1
-          cd pgsrc
-          ./configure \
-            --prefix="$PWD/../pgvg" \
-            --enable-cassert \
-            --enable-debug \
-            --without-icu \
-            --without-readline \
-            --without-zlib \
-            --without-llvm \
-            CFLAGS="$(bash ../.github/scripts/pg-cflags.sh 19) -Og -g" \
-            CPPFLAGS="-DUSE_VALGRIND"
-          make -j"$(nproc)"
-          make install
+      - name: Set up PostgreSQL 19 with USE_VALGRIND
+        uses: ./.github/actions/setup-postgres
+        with:
+          version: 19
+          variant: valgrind
 
       - name: Build extension
         run: |
-          make PG_CONFIG="$PWD/pgvg/bin/pg_config" CFLAGS="-Og -g -fPIC" -j"$(nproc)"
-          make PG_CONFIG="$PWD/pgvg/bin/pg_config" install
+          make PG_CONFIG="$PG_CONFIG" CFLAGS="-Og -g -fPIC" -j"$(nproc)"
+          make PG_CONFIG="$PG_CONFIG" install
 
       # The postmaster runs under memcheck with --trace-children, so every
       # backend and parallel worker is checked.  Each error is wrapped in
       # markers that the last step looks for.
       - name: Start PostgreSQL under Valgrind
         run: |
-          "$PWD/pgvg/bin/initdb" -D "$PWD/vgdata" -A trust --no-sync
+          initdb -D "$PWD/vgdata" -A trust --no-sync
           cat >> "$PWD/vgdata/postgresql.conf" <<EOF
           port = $PGPORT
           unix_socket_directories = '$PGHOST'
@@ -152,19 +135,19 @@ jobs:
             --read-var-info=no \
             --leak-check=no \
             --num-callers=30 \
-            --suppressions="$PWD/pgsrc/src/tools/valgrind.supp" \
+            --suppressions="$PG_PREFIX/valgrind.supp" \
             --error-markers=VALGRINDERROR-BEGIN,VALGRINDERROR-END \
             --log-file="$PWD/vglogs/%p.log" \
-            "$PWD/pgvg/bin/postgres" -D "$PWD/vgdata" > server.log 2>&1 &
+            "$PG_PREFIX/bin/postgres" -D "$PWD/vgdata" > server.log 2>&1 &
           for _ in $(seq 120); do
-            "$PWD/pgvg/bin/pg_isready" -q && exit 0
+            pg_isready -q && exit 0
             sleep 2
           done
           cat server.log
           exit 1
 
       - name: Run regression tests under Valgrind
-        run: make PG_CONFIG="$PWD/pgvg/bin/pg_config" installcheck
+        run: make PG_CONFIG="$PG_CONFIG" installcheck
 
       - name: Look for Valgrind errors
         if: always()

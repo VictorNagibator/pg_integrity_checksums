@@ -14,6 +14,9 @@ on:
       - "!test/golden/**"
       - "run_tests.sh"
       - "docker/**"
+      - ".github/actions/setup-postgres/**"
+      - ".github/scripts/*postgres.sh"
+      - ".github/scripts/pg-*.sh"
       - ".github/workflows/ci.yml"
   pull_request:
     branches: [ main ]
@@ -28,6 +31,9 @@ on:
       - "!test/golden/**"
       - "run_tests.sh"
       - "docker/**"
+      - ".github/actions/setup-postgres/**"
+      - ".github/scripts/*postgres.sh"
+      - ".github/scripts/pg-*.sh"
       - ".github/workflows/ci.yml"
   # Nightly and manual runs use the full 12-19 matrix; pull requests and
   # pushes to main run only 12, 16 and 19.
@@ -70,56 +76,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install build dependencies
+      - name: Install IPC::Run for the TAP tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential bison flex curl ca-certificates libipc-run-perl
+          sudo apt-get install -y libipc-run-perl
 
-      - name: Resolve pinned PostgreSQL source
-        id: pgref
-        run: |
-          echo "ref=$(bash .github/scripts/pg-source-ref.sh "$PG")" >> "$GITHUB_OUTPUT"
-
-      - name: Restore PostgreSQL build cache
-        id: pg-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Set up PostgreSQL ${{ matrix.pg }}
+        uses: ./.github/actions/setup-postgres
         with:
-          path: pg${{ matrix.pg }}
-          key: pg-linux-${{ matrix.os }}-${{ matrix.pg }}-${{ matrix.arch }}-${{ steps.pgref.outputs.ref }}-v1
+          version: ${{ matrix.pg }}
 
-      - name: Fetch pinned PostgreSQL source
-        run: |
-          PG_REF="${{ steps.pgref.outputs.ref }}"
-          curl -L -o pg.tar.gz \
-            "https://github.com/postgres/postgres/archive/${PG_REF}.tar.gz"
-          tar -xzf pg.tar.gz
-          mv "postgres-${PG_REF}" "postgres-REL_${PG}_STABLE"
-          echo "TAP_PERL_DIR=$PWD/postgres-REL_${PG}_STABLE/src/test/perl" >> "$GITHUB_ENV"
-
-      - name: Build PostgreSQL ${{ matrix.pg }} if not cached
-        if: steps.pg-cache.outputs.cache-hit != 'true'
-        run: |
-          PG_SRC="$PWD/postgres-REL_$PG"_STABLE
-          PREFIX="$PWD/pg$PG"
-          CFLAGS="$(bash .github/scripts/pg-cflags.sh "$PG") -O2"
-          export CFLAGS
-          cd "$PG_SRC"
-          ./configure \
-            --prefix="$PREFIX" \
-            --enable-tap-tests \
-            --disable-nls \
-            --without-icu \
-            --without-readline \
-            --without-zlib \
-            --without-llvm
-          make -j"$(nproc)"
-          make install
-
-      - name: Configure PostgreSQL environment
-        run: |
-          PREFIX="$PWD/pg$PG"
-          echo "PG_CONFIG=$PREFIX/bin/pg_config" >> "$GITHUB_ENV"
-          echo "PATH=$PREFIX/bin:$PATH" >> "$GITHUB_ENV"
       - name: Build extension
         run: make PG_CONFIG="$PG_CONFIG" with_llvm=no
 

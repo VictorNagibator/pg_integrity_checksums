@@ -1,10 +1,11 @@
 version: 2
 updates:
-  # Workflows in .github/workflows and the composite action in cli/action.yml.
+  # Workflows in .github/workflows and the composite actions.
   - package-ecosystem: github-actions
     directories:
       - /
       - /cli
+      - /.github/actions/setup-postgres
     commit-message:
       prefix: "chore(deps)"
     schedule:

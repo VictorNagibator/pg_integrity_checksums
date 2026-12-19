@@ -14,6 +14,9 @@ on:
       - "!test/golden/**"
       - "run_tests.sh"
       - "docker/**"
+      - ".github/actions/setup-postgres/**"
+      - ".github/scripts/*postgres.sh"
+      - ".github/scripts/pg-*.sh"
       - ".github/workflows/quality.yml"
   pull_request:
     branches: [ main ]
@@ -28,6 +31,9 @@ on:
       - "!test/golden/**"
       - "run_tests.sh"
       - "docker/**"
+      - ".github/actions/setup-postgres/**"
+      - ".github/scripts/*postgres.sh"
+      - ".github/scripts/pg-*.sh"
       - ".github/workflows/quality.yml"
   # Nightly and manual runs use the full 12-19 matrix; pull requests and
   # pushes to main run only 12, 16 and 19.
@@ -60,34 +66,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install build dependencies
+      - name: Install lcov
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential bison flex curl ca-certificates lcov
+          sudo apt-get install -y lcov
 
-      - name: Build PostgreSQL ${{ matrix.pg }} for coverage
-        run: |
-          PG_REF="$(bash .github/scripts/pg-source-ref.sh "${{ matrix.pg }}")"
-          curl -L -o pg.tar.gz \
-            "https://github.com/postgres/postgres/archive/${PG_REF}.tar.gz"
-          tar -xzf pg.tar.gz
-          mv "postgres-${PG_REF}" "postgres-REL_${{ matrix.pg }}_STABLE"
-          CFLAGS="$(bash .github/scripts/pg-cflags.sh "${{ matrix.pg }}") -O2 -g"
-          export CFLAGS
-          cd postgres-REL_${{ matrix.pg }}_STABLE
-          ./configure \
-            --prefix="$PWD/../pgcov" \
-            --disable-nls \
-            --without-icu \
-            --without-readline \
-            --without-zlib \
-            --without-llvm
-          make -j"$(nproc)"
-          make install
+      - name: Set up PostgreSQL ${{ matrix.pg }}
+        uses: ./.github/actions/setup-postgres
+        with:
+          version: ${{ matrix.pg }}
 
       - name: Build extension with coverage
         run: |
-          PG_CONFIG="$PWD/pgcov/bin/pg_config"
           make clean
           make PG_CONFIG="$PG_CONFIG" with_llvm=no \
             CFLAGS="$(bash .github/scripts/pg-cflags.sh "${{ matrix.pg }}") --coverage -O0 -g -fPIC" \
@@ -97,14 +87,13 @@ jobs:
 
       - name: Start coverage cluster
         run: |
-          "$PWD/pgcov/bin/pg_config" --version
           rm -rf .coverage-pgdata
           # Data checksums on, on every version (PostgreSQL 18 enables them
           # by default, older versions do not), so that page verification is
           # covered beyond its "checksums disabled" branch.
-          "$PWD/pgcov/bin/initdb" -D "$PWD/.coverage-pgdata" -A trust --no-sync \
+          initdb -D "$PWD/.coverage-pgdata" -A trust --no-sync \
             --data-checksums
-          "$PWD/pgcov/bin/pg_ctl" -D "$PWD/.coverage-pgdata" \
+          pg_ctl -D "$PWD/.coverage-pgdata" \
             -l "$PWD/.coverage-pgdata/server.log" \
             -o "-p 55432 -k /tmp -c autovacuum=off" \
             -w start
@@ -112,15 +101,15 @@ jobs:
       - name: Run regression tests with coverage
         run: |
           PGHOST=/tmp PGPORT=55432 PGUSER="$(id -un)" \
-            make PG_CONFIG="$PWD/pgcov/bin/pg_config" installcheck
+            make PG_CONFIG="$PG_CONFIG" installcheck
 
       - name: Generate coverage report
         if: always()
         run: |
           # Keep only the extension's own sources: drop PostgreSQL headers
-          # from the coverage build tree and system headers.
+          # and system headers.
           lcov --capture --directory . --output-file coverage-raw.info || true
-          lcov --remove coverage-raw.info '*/pgcov/*' '/usr/*' '*/third_party/*' \
+          lcov --remove coverage-raw.info "$PG_PREFIX/*" '/usr/*' '*/third_party/*' \
             --ignore-errors unused --output-file coverage.info || true
           lcov --list coverage.info || true
           genhtml coverage.info --output-directory coverage-html || true
@@ -154,7 +143,7 @@ jobs:
       - name: Stop coverage cluster
         if: always()
         run: |
-          "$PWD/pgcov/bin/pg_ctl" -D "$PWD/.coverage-pgdata" -m immediate stop || true
+          pg_ctl -D "$PWD/.coverage-pgdata" -m immediate stop || true
 
   sanitizers:
     name: ASAN + UBSAN (PostgreSQL ${{ matrix.pg }})
@@ -175,51 +164,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential bison flex curl ca-certificates
-
-      - name: Build PostgreSQL ${{ matrix.pg }} with ASAN and UBSAN
-        run: |
-          PG_REF="$(bash .github/scripts/pg-source-ref.sh "${{ matrix.pg }}")"
-          curl -L -o pg.tar.gz \
-            "https://github.com/postgres/postgres/archive/${PG_REF}.tar.gz"
-          tar -xzf pg.tar.gz
-          mv "postgres-${PG_REF}" "postgres-REL_${{ matrix.pg }}_STABLE"
-          COMPAT_CFLAGS="$(bash .github/scripts/pg-cflags.sh "${{ matrix.pg }}")"
-          cd postgres-REL_${{ matrix.pg }}_STABLE
-          # ASAN's fake stack makes the stack-depth check ineffective on
-          # PostgreSQL 12-17.  This is a sanitizer harness workaround, not a
-          # production change.
-          if [ "$PG" -lt 18 ]; then
-            STACK_FILE=src/backend/tcop/postgres.c
-          else
-            STACK_FILE=src/backend/utils/misc/stack_depth.c
-          fi
-          sed -i 's/if (stack_depth > max_stack_depth_bytes/if (false \&\& stack_depth > max_stack_depth_bytes/' \
-            "$STACK_FILE"
-          ./configure \
-            --prefix="$PWD/../pgsan" \
-            --enable-cassert \
-            --enable-debug \
-            --without-icu \
-            --without-readline \
-            --without-zlib \
-            --without-llvm \
-            CFLAGS="$COMPAT_CFLAGS -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
-            LDFLAGS="-fsanitize=address,undefined"
-          make -j"$(nproc)"
-          make install
+      - name: Set up PostgreSQL ${{ matrix.pg }}
+        uses: ./.github/actions/setup-postgres
+        with:
+          version: ${{ matrix.pg }}
+          variant: asan
 
       - name: Build extension with sanitizers
         run: |
           make clean
-          make PG_CONFIG="$PWD/pgsan/bin/pg_config" with_llvm=no \
+          make PG_CONFIG="$PG_CONFIG" with_llvm=no \
             CFLAGS="$(bash .github/scripts/pg-cflags.sh "${{ matrix.pg }}") -O1 -g -fPIC -fsanitize=address,undefined -fno-omit-frame-pointer" \
             LDFLAGS="-fsanitize=address,undefined" \
             -j"$(nproc)"
-          make PG_CONFIG="$PWD/pgsan/bin/pg_config" install with_llvm=no
+          make PG_CONFIG="$PG_CONFIG" install with_llvm=no
 
       - name: Start sanitizer cluster
         run: |
@@ -227,16 +185,16 @@ jobs:
           export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
           ulimit -s unlimited
           rm -rf .san-pgdata
-          "$PWD/pgsan/bin/initdb" -D "$PWD/.san-pgdata" -A trust --no-sync
-          "$PWD/pgsan/bin/pg_ctl" -D "$PWD/.san-pgdata" \
+          initdb -D "$PWD/.san-pgdata" -A trust --no-sync
+          pg_ctl -D "$PWD/.san-pgdata" \
             -l "$PWD/.san-pgdata/server.log" \
             -o "-p 55433 -k /tmp -c autovacuum=off" \
             -w start
           # PG12/13 under ASAN hit the stack-depth check in pg_regress's
           # initial DROP DATABASE.  Create the database up front and use
           # --use-existing so the sanitizer run exercises the extension itself.
-          "$PWD/pgsan/bin/createdb" -h /tmp -p 55433 -U "$(id -un)" contrib_regression
-          "$PWD/pgsan/bin/psql" -h /tmp -p 55433 -U "$(id -un)" -d contrib_regression \
+          createdb -h /tmp -p 55433 -U "$(id -un)" contrib_regression
+          psql -h /tmp -p 55433 -U "$(id -un)" -d contrib_regression \
             -v ON_ERROR_STOP=1 -c "CREATE EXTENSION pg_integrity_checksums"
 
       - name: Run regression tests with sanitizers
@@ -245,12 +203,12 @@ jobs:
           # start parallel workers: they are separate processes, and ASAN
           # reports them less reliably than the serial suite.  The test list
           # comes from the Makefile, so new tests are covered automatically.
-          REGRESS="$(make -s PG_CONFIG="$PWD/pgsan/bin/pg_config" print-regress |
+          REGRESS="$(make -s PG_CONFIG="$PG_CONFIG" print-regress |
                      tr ' ' '\n' | grep -vx 'parallel' | tr '\n' ' ')"
           echo "Sanitizer tests: $REGRESS"
           REGRESS_OPTS="--inputdir=test --dbname=contrib_regression --use-existing"
           PGHOST=/tmp PGPORT=55433 PGUSER="$(id -un)" \
-            make PG_CONFIG="$PWD/pgsan/bin/pg_config" REGRESS="$REGRESS" REGRESS_OPTS="$REGRESS_OPTS" installcheck
+            make PG_CONFIG="$PG_CONFIG" REGRESS="$REGRESS" REGRESS_OPTS="$REGRESS_OPTS" installcheck
 
       - name: Show sanitizer logs on failure
         if: failure()
@@ -274,7 +232,7 @@ jobs:
         run: |
           export ASAN_OPTIONS="detect_leaks=0:abort_on_error=1"
           export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
-          "$PWD/pgsan/bin/pg_ctl" -D "$PWD/.san-pgdata" -m immediate stop || true
+          pg_ctl -D "$PWD/.san-pgdata" -m immediate stop || true
 
   # Assertions in PostgreSQL catch mistakes the regular builds do not (a
   # missing TupleDescFinalize() on PostgreSQL 19, a corrupt page header passed
@@ -297,57 +255,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install build dependencies
+      - name: Install IPC::Run for the TAP tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential bison flex curl ca-certificates libipc-run-perl
+          sudo apt-get install -y libipc-run-perl
 
-      - name: Resolve pinned PostgreSQL source
-        id: pgref
-        run: |
-          echo "ref=$(bash .github/scripts/pg-source-ref.sh "$PG")" >> "$GITHUB_OUTPUT"
-
-      - name: Restore PostgreSQL build cache
-        id: pg-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Set up PostgreSQL ${{ matrix.pg }}
+        uses: ./.github/actions/setup-postgres
         with:
-          path: pgassert
-          key: pg-cassert-${{ matrix.pg }}-${{ steps.pgref.outputs.ref }}-u2604-v1
-
-      - name: Fetch pinned PostgreSQL source
-        run: |
-          PG_REF="${{ steps.pgref.outputs.ref }}"
-          curl -L -o pg.tar.gz \
-            "https://github.com/postgres/postgres/archive/${PG_REF}.tar.gz"
-          tar -xzf pg.tar.gz
-          mv "postgres-${PG_REF}" "postgres-REL_${PG}_STABLE"
-          echo "TAP_PERL_DIR=$PWD/postgres-REL_${PG}_STABLE/src/test/perl" >> "$GITHUB_ENV"
-
-      - name: Build PostgreSQL ${{ matrix.pg }} with assertions if not cached
-        if: steps.pg-cache.outputs.cache-hit != 'true'
-        run: |
-          PREFIX="$PWD/pgassert"
-          CFLAGS="$(bash .github/scripts/pg-cflags.sh "$PG") -O2"
-          export CFLAGS
-          cd "postgres-REL_${PG}_STABLE"
-          ./configure \
-            --prefix="$PREFIX" \
-            --enable-cassert \
-            --enable-debug \
-            --enable-tap-tests \
-            --disable-nls \
-            --without-icu \
-            --without-readline \
-            --without-zlib \
-            --without-llvm
-          make -j"$(nproc)"
-          make install
+          version: ${{ matrix.pg }}
+          variant: cassert
 
       - name: Build and install extension
         run: |
-          PG_CONFIG="$PWD/pgassert/bin/pg_config"
-          echo "PG_CONFIG=$PG_CONFIG" >> "$GITHUB_ENV"
-          echo "PATH=$PWD/pgassert/bin:$PATH" >> "$GITHUB_ENV"
           make PG_CONFIG="$PG_CONFIG" with_llvm=no
           make PG_CONFIG="$PG_CONFIG" install with_llvm=no
 
@@ -355,8 +275,8 @@ jobs:
         run: |
           PGDATA="$RUNNER_TEMP/pgdata"
           rm -rf "$PGDATA"
-          "$PWD/pgassert/bin/initdb" -D "$PGDATA" -U postgres -A trust --no-sync
-          "$PWD/pgassert/bin/pg_ctl" -D "$PGDATA" -l "$PGDATA/server.log" -o "-p 5433" -w start
+          initdb -D "$PGDATA" -U postgres -A trust --no-sync
+          pg_ctl -D "$PGDATA" -l "$PGDATA/server.log" -o "-p 5433" -w start
           echo "PGDATA=$PGDATA" >> "$GITHUB_ENV"
 
       - name: Run regression and TAP tests
@@ -380,5 +300,5 @@ jobs:
         if: always()
         run: |
           if [ -n "$PGDATA" ]; then
-            "$PWD/pgassert/bin/pg_ctl" -D "$PGDATA" -m immediate stop || true
+            pg_ctl -D "$PGDATA" -m immediate stop || true
           fi

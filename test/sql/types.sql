@@ -271,3 +271,44 @@ SELECT pg_table_logical_checksum('test_types_reg_a'::regclass) <>
 DROP TABLE test_types_reg_t, test_types_reg_a, test_types_reg_b;
 DROP SCHEMA test_types_reg CASCADE;
 DROP ROLE test_types_reg_role;
+
+-- Signed zero and NaN are canonical inside the geometric types too, and other
+-- coordinates still count.
+CREATE TABLE test_types_geo_a (p point, s lseg, b box, l line, h path, g polygon, c circle, pa point[]);
+CREATE TABLE test_types_geo_b (LIKE test_types_geo_a);
+CREATE TABLE test_types_geo_c (LIKE test_types_geo_a);
+INSERT INTO test_types_geo_a VALUES (
+    point(float8 '-0', 1), lseg(point(1, float8 '-0'), point(2, 3)),
+    box(point(1, 2), point(float8 '-0', float8 '-0')), '{1,-0,2}',
+    '[(-0,1),(2,-0)]', '((-0,1),(2,-0),(3,4))', circle(point(float8 '-0', 1), 2),
+    ARRAY[point(float8 '-0', 'NaN')]);
+INSERT INTO test_types_geo_b VALUES (
+    point(0, 1), lseg(point(1, 0), point(2, 3)),
+    box(point(1, 2), point(0, 0)), '{1,0,2}',
+    '[(0,1),(2,0)]', '((0,1),(2,0),(3,4))', circle(point(0, 1), 2),
+    ARRAY[point(0, 'NaN')]);
+INSERT INTO test_types_geo_c SELECT point(0, 2), s, b, l, h, g, c, pa FROM test_types_geo_b;
+SELECT bool_and(pg_table_logical_checksum('test_types_geo_a', a) =
+                pg_table_logical_checksum('test_types_geo_b', a)) AS geometric_zero_canonical,
+       bool_and(pg_table_logical_checksum('test_types_geo_c', a) <>
+                pg_table_logical_checksum('test_types_geo_b', a)) AS geometric_value_counts
+FROM unnest(ARRAY['fnv32', 'fnv64', 'crc32c', 'xxh3']) a;
+DROP TABLE test_types_geo_a, test_types_geo_b, test_types_geo_c;
+
+-- regdatabase (PostgreSQL 19+) is hashed by name like the other reg* types.
+-- A value of the type "regnamespace" stands in for it on earlier releases, so
+-- that the output is the same.
+SELECT CASE WHEN to_regtype('regdatabase') IS NULL
+            THEN 'regnamespace' ELSE 'regdatabase' END AS regdb_type,
+       CASE WHEN to_regtype('regdatabase') IS NULL
+            THEN 'SCHEMA' ELSE 'DATABASE' END AS regdb_kind \gset
+CREATE :regdb_kind test_types_regdb;
+CREATE TABLE test_types_regdb_t (d :regdb_type);
+INSERT INTO test_types_regdb_t VALUES ('test_types_regdb');
+SELECT pg_table_logical_checksum('test_types_regdb_t') AS regdb_before \gset
+DROP :regdb_kind test_types_regdb;
+CREATE :regdb_kind test_types_regdb;
+UPDATE test_types_regdb_t SET d = 'test_types_regdb';
+SELECT pg_table_logical_checksum('test_types_regdb_t') = :regdb_before AS regdatabase_oid_independent;
+DROP TABLE test_types_regdb_t;
+DROP :regdb_kind test_types_regdb;

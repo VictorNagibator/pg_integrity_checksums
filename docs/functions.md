@@ -371,8 +371,10 @@ SELECT pg_database_physical_checksum(false, false);
 SELECT pg_database_physical_checksum(true, true);
 ```
 
-**TOAST:** `include_toast` is independent of `include_system`.  With
-`include_toast = true`, TOAST relations are hashed as raw pages.  With
+**TOAST:** with `include_toast = true`, the TOAST relations of the included
+tables, and their indexes, are hashed as raw pages.  Those of system tables
+are included only with `include_system = true`; before, they were always
+included, so `ANALYZE` or any DDL could change the result.  With
 `include_toast = false` (the default), changes inside toasted values are not
 covered by the physical database checksum; table-level physical checksums
 store only the toast pointer in the main tuple.

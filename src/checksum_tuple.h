@@ -41,13 +41,14 @@ typedef struct LogicalRowHasher
     int         ncols;          /* number of live columns */
     int        *attidx;         /* 0-based attribute index of each live column */
     LogicalColumnHint *hints;   /* hashing hint per live column */
-    Datum      *values;         /* heap_deform_tuple() output, natts long */
+    Datum      *values;         /* the deformed row, natts long */
     bool       *nulls;
     MemoryContext rowcxt;       /* reset after every row */
+    struct VirtualColumns *virtcols;    /* NULL without virtual columns */
 } LogicalRowHasher;
 
 extern void logical_row_hasher_init(LogicalRowHasher *hasher,
-                                    TupleDesc tupdesc, TupleDesc order_desc);
+                                    Relation rel, TupleDesc order_desc);
 extern bool logical_columns_same_order(TupleDesc tupdesc, TupleDesc order_desc);
 extern uint64 logical_row_hash(LogicalRowHasher *hasher, HeapTuple tuple,
                                ChecksumAlgo algo);

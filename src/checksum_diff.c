@@ -590,7 +590,7 @@ diff_leaf_begin(Relation rel, TupleDesc order_desc, DiffScanState *state)
 {
     int         k;
 
-    logical_row_hasher_init(&state->hasher, RelationGetDescr(rel), order_desc);
+    logical_row_hasher_init(&state->hasher, rel, order_desc);
 
     state->keyidx = palloc(sizeof(int) * Max(state->nkeys, 1));
     state->keyhints = palloc0(sizeof(LogicalColumnHint) * Max(state->nkeys, 1));
@@ -1104,7 +1104,7 @@ pg_table_block_checksums(PG_FUNCTION_ARGS)
     }
 
     bstrategy = GetAccessStrategy(BAS_BULKREAD);
-    logical_row_hasher_init(&state.hasher, RelationGetDescr(rel), NULL);
+    logical_row_hasher_init(&state.hasher, rel, NULL);
 
     for (start = 0; start < nblocks; start += (uint64) per_range)
     {

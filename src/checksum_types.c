@@ -21,6 +21,9 @@
 #include "utils/acl.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
+#include "utils/float.h"
+#include "port/pg_bswap.h"
+#include "commands/dbcommands.h"
 #include "utils/date.h"
 #include "utils/guc.h"
 #include "utils/hsearch.h"
@@ -74,6 +77,9 @@ typedef enum LogicalFastPath
     LFP_TEXT,                   /* textsend, varcharsend, bpcharsend */
     LFP_NAME,                   /* namesend */
     LFP_BYTEA,                  /* byteasend: the raw bytes */
+    LFP_GEOMETRY,               /* point_send, path_send, ...: an optional
+                                 * header, then float8 coordinates, with NaN
+                                 * and -0 made canonical */
     LFP_REGNAME                 /* reg* types: the object's qualified name,
                                  * not its OID */
 } LogicalFastPath;
@@ -330,7 +336,18 @@ logical_type_fastpath(Oid base_typid)
 #ifdef REGCOLLATIONOID
         case REGCOLLATIONOID:
 #endif
+#ifdef REGDATABASEOID
+        case REGDATABASEOID:    /* PostgreSQL 19+ */
+#endif
             return LFP_REGNAME;
+        case POINTOID:
+        case LSEGOID:
+        case PATHOID:
+        case BOXOID:
+        case POLYGONOID:
+        case LINEOID:
+        case CIRCLEOID:
+            return LFP_GEOMETRY;
         case NAMEOID:
             return LFP_NAME;
         case BYTEAOID:
@@ -560,6 +577,54 @@ logical_hash_send(uint64 h, Datum value, LogicalTypeInfo *info,
 }
 
 /*
+ * logical_hash_geometry - hash a geometric value
+ *
+ * The bytes of the type's send function, except that the coordinates are
+ * canonical as in a float8 column: -0 is hashed as 0, which it equals, and
+ * every NaN as the one that 'NaN'::float8 gives, whatever its sign and
+ * payload.  All geometric types send float8 coordinates, after the closed
+ * flag and the number of points (path) or the number of points (polygon).
+ */
+static uint64
+logical_hash_geometry(uint64 h, Datum value, LogicalTypeInfo *info,
+                      ChecksumAlgo algo)
+{
+    bytea      *bytes = send_in_server_encoding(&info->send_finfo, value);
+    char       *data = VARDATA(bytes);
+    int         len = VARSIZE(bytes) - VARHDRSZ;
+    int         off = 0;
+
+    if (info->base_typid == PATHOID)
+        off = 5;
+    else if (info->base_typid == POLYGONOID)
+        off = 4;
+
+    for (; off + (int) sizeof(uint64) <= len; off += sizeof(uint64))
+    {
+        union
+        {
+            float8      f;
+            uint64      i;
+        }           swap;
+
+        memcpy(&swap.i, data + off, sizeof(uint64));
+        swap.i = pg_ntoh64(swap.i);
+        if (swap.f == 0)
+            swap.i = 0;
+        else if (isnan(swap.f))
+            swap.f = get_float8_nan();
+        else
+            continue;
+        swap.i = pg_hton64(swap.i);
+        memcpy(data + off, &swap.i, sizeof(uint64));
+    }
+
+    h = hash_bytes_algo(h, data, len, algo);
+    pfree(bytes);
+    return h;
+}
+
+/*
  * Canonical names of reg* values
  *
  * regclass, regproc, regtype, ... are stored as the OID of the object they
@@ -716,6 +781,17 @@ append_reg_name(StringInfo buf, Oid typid, Oid oid)
                 return;
             }
             break;
+#ifdef REGDATABASEOID
+        case REGDATABASEOID:
+            name = get_database_name(oid);
+            if (name != NULL)
+            {
+                appendStringInfoString(buf, name);
+                pfree(name);
+                return;
+            }
+            break;
+#endif
 #ifdef REGCOLLATIONOID
         case REGCOLLATIONOID:
             tuple = SearchSysCache1(COLLOID, ObjectIdGetDatum(oid));
@@ -852,6 +928,8 @@ logical_hash_scalar(uint64 h, Datum value, LogicalTypeInfo *info,
 
                 return hash_bytes_algo(h, str, strlen(str), algo);
             }
+        case LFP_GEOMETRY:
+            return logical_hash_geometry(h, value, info, algo);
         case LFP_REGNAME:
             return logical_hash_regname(h, value, info->base_typid, algo);
         case LFP_NONE:

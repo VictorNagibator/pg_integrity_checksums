@@ -1,6 +1,7 @@
 package pgdb
 
 import (
+	"context"
 	"testing"
 
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/baseline"
@@ -205,6 +206,27 @@ func TestVersionLess(t *testing.T) {
 	} {
 		if got := versionLess(tc.a, tc.b); got != tc.want {
 			t.Fatalf("versionLess(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+func TestValidateScope(t *testing.T) {
+	ok := baseline.Scope{Schemas: []string{"app_*"}, ExcludeTables: []string{"app.[st]*"}}
+	if err := ValidateScope(ok); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []baseline.Scope{
+		{Schemas: []string{"app["}},
+		{ExcludeSchemas: []string{"[a-"}},
+		{Tables: []string{"app.t", "app.[t"}},
+		{ExcludeTables: []string{"app.[secret"}},
+	} {
+		if err := ValidateScope(bad); err == nil {
+			t.Errorf("%+v: malformed pattern accepted", bad)
+		}
+		// Discover must fail before it runs a query.
+		if _, err := Discover(context.Background(), nil, bad); err == nil {
+			t.Errorf("%+v: Discover accepted a malformed pattern", bad)
 		}
 	}
 }

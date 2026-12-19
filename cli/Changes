@@ -1,5 +1,12 @@
 Revision history for pg_integrity_checksums CLI
 
+Unreleased
+
+    - Fix: a malformed glob in a filter (--exclude-table 'app.[secret') is
+      an error.  It used to match nothing, silently: an excluded table was
+      captured, and an included one left out.  config validate checks the
+      patterns of the profiles too.
+
 0.8.1   2026-12-16
 
     - Security: the release binaries are built with Go 1.27.5, set by a

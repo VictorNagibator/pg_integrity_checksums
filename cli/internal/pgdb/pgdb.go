@@ -523,6 +523,9 @@ func ReadInfo(ctx context.Context, db *sql.DB) (Info, error) {
 // through the partitioned parent, so including both would count the same data
 // twice.
 func Discover(ctx context.Context, q Querier, scope baseline.Scope) ([]Candidate, error) {
+	if err := ValidateScope(scope); err != nil {
+		return nil, err
+	}
 	query := "SELECT c.oid::bigint, n.nspname, c.relname, c.relkind, " +
 		"COALESCE(tn.nspname, ''), COALESCE(tc.relname, '') " +
 		"FROM pg_class c " +
@@ -581,6 +584,9 @@ type Inspection struct {
 // Inspect discovers objects in scope and checks SELECT privilege and RLS
 // without computing any checksums. It is intentionally cheap.
 func Inspect(ctx context.Context, q Querier, scope baseline.Scope) ([]Inspection, error) {
+	if err := ValidateScope(scope); err != nil {
+		return nil, err
+	}
 	query := "SELECT c.oid::bigint, n.nspname, c.relname, c.relkind, " +
 		"COALESCE(tn.nspname, ''), COALESCE(tc.relname, ''), " +
 		"CASE WHEN c.relkind IN ('i', 'I') THEN has_table_privilege(ix.indrelid, 'SELECT') " +
@@ -734,6 +740,34 @@ func isAlwaysExcludedSchema(s string) bool {
 	return s == "pg_toast" ||
 		strings.HasPrefix(s, "pg_temp_") ||
 		strings.HasPrefix(s, "pg_toast_temp_")
+}
+
+// ValidatePatterns rejects malformed glob patterns. path.Match reports them
+// only as an error of every comparison, which the filters below cannot return:
+// a malformed --exclude-table would silently exclude nothing.
+func ValidatePatterns(option string, patterns []string) error {
+	for _, pattern := range patterns {
+		if _, err := path.Match(pattern, ""); err != nil {
+			return fmt.Errorf("%s: malformed pattern %q", option, pattern)
+		}
+	}
+	return nil
+}
+
+// ValidateScope applies ValidatePatterns to every filter of a scope.
+func ValidateScope(scope baseline.Scope) error {
+	for _, f := range []struct {
+		option   string
+		patterns []string
+	}{
+		{"schema", scope.Schemas}, {"exclude-schema", scope.ExcludeSchemas},
+		{"table", scope.Tables}, {"exclude-table", scope.ExcludeTables},
+	} {
+		if err := ValidatePatterns(f.option, f.patterns); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // matchesSchema applies shell-style glob patterns such as app_*.

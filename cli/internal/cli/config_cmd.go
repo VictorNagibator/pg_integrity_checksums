@@ -8,7 +8,9 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/baseline"
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/config"
+	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/pgdb"
 )
 
 // runConfig dispatches the config subcommands.
@@ -158,6 +160,15 @@ func validateProfileRuntime(name string, p config.Profile) error {
 		if strings.HasPrefix(dsn.value, "env:") && dsn.resolved == "" {
 			return fmt.Errorf("profile %q: environment variable %s is empty", name, strings.TrimPrefix(dsn.value, "env:"))
 		}
+	}
+	if err := pgdb.ValidateScope(baseline.Scope{
+		Schemas: p.Schemas, ExcludeSchemas: p.ExcludeSchemas,
+		Tables: p.Tables, ExcludeTables: p.ExcludeTables,
+	}); err != nil {
+		return fmt.Errorf("profile %q: %w", name, err)
+	}
+	if err := pgdb.ValidatePatterns("show_keys", p.ShowKeys); err != nil {
+		return fmt.Errorf("profile %q: %w", name, err)
 	}
 	if p.Timeout != "" {
 		if _, err := profileDuration(p.Timeout); err != nil {

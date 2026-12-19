@@ -294,3 +294,21 @@ SELECT bool_and(pg_table_logical_checksum('test_types_geo_a', a) =
                 pg_table_logical_checksum('test_types_geo_b', a)) AS geometric_value_counts
 FROM unnest(ARRAY['fnv32', 'fnv64', 'crc32c', 'xxh3']) a;
 DROP TABLE test_types_geo_a, test_types_geo_b, test_types_geo_c;
+
+-- regdatabase (PostgreSQL 19+) is hashed by name like the other reg* types.
+-- A value of the type "regnamespace" stands in for it on earlier releases, so
+-- that the output is the same.
+SELECT CASE WHEN to_regtype('regdatabase') IS NULL
+            THEN 'regnamespace' ELSE 'regdatabase' END AS regdb_type,
+       CASE WHEN to_regtype('regdatabase') IS NULL
+            THEN 'SCHEMA' ELSE 'DATABASE' END AS regdb_kind \gset
+CREATE :regdb_kind test_types_regdb;
+CREATE TABLE test_types_regdb_t (d :regdb_type);
+INSERT INTO test_types_regdb_t VALUES ('test_types_regdb');
+SELECT pg_table_logical_checksum('test_types_regdb_t') AS regdb_before \gset
+DROP :regdb_kind test_types_regdb;
+CREATE :regdb_kind test_types_regdb;
+UPDATE test_types_regdb_t SET d = 'test_types_regdb';
+SELECT pg_table_logical_checksum('test_types_regdb_t') = :regdb_before AS regdatabase_oid_independent;
+DROP TABLE test_types_regdb_t;
+DROP :regdb_kind test_types_regdb;

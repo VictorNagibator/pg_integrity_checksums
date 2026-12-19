@@ -23,6 +23,7 @@
 #include "utils/builtins.h"
 #include "utils/float.h"
 #include "port/pg_bswap.h"
+#include "commands/dbcommands.h"
 #include "utils/date.h"
 #include "utils/guc.h"
 #include "utils/hsearch.h"
@@ -334,6 +335,9 @@ logical_type_fastpath(Oid base_typid)
         case REGROLEOID:
 #ifdef REGCOLLATIONOID
         case REGCOLLATIONOID:
+#endif
+#ifdef REGDATABASEOID
+        case REGDATABASEOID:    /* PostgreSQL 19+ */
 #endif
             return LFP_REGNAME;
         case POINTOID:
@@ -777,6 +781,17 @@ append_reg_name(StringInfo buf, Oid typid, Oid oid)
                 return;
             }
             break;
+#ifdef REGDATABASEOID
+        case REGDATABASEOID:
+            name = get_database_name(oid);
+            if (name != NULL)
+            {
+                appendStringInfoString(buf, name);
+                pfree(name);
+                return;
+            }
+            break;
+#endif
 #ifdef REGCOLLATIONOID
         case REGCOLLATIONOID:
             tuple = SearchSysCache1(COLLOID, ObjectIdGetDatum(oid));

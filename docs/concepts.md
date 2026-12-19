@@ -66,7 +66,7 @@ that table changes the checksum of the tables that use it), and a plain
 `oid` column is hashed as the stored number, so it does not survive a dump and
 restore.  The `reg*` types (`regclass`, `regtype`, `regproc`, `regprocedure`,
 `regoper`, `regoperator`, `regconfig`, `regdictionary`, `regnamespace`,
-`regrole`, `regcollation`) are hashed by the qualified name of the object they
+`regrole`, `regcollation`, `regdatabase`) are hashed by the qualified name of the object they
 reference (a function or operator with its argument types), so they are
 stable across a dump and restore.
 

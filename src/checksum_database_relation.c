@@ -101,8 +101,8 @@ toast_parent_relid(Oid toastoid)
  *
  * Superusers read everything.  Any other role that was granted EXECUTE on a
  * database function needs what the relation-level functions need: SELECT
- * on the table (for an index, on its table; for a TOAST relation, on the
- * table that owns it), and no row-level security in its way.  A checksum of a
+ * on the table (for an index, on its table; for a TOAST relation or its
+ * index, on the table that owns it), and no row-level security in its way.  A checksum of a
  * relation the role cannot read would tell something about its content.
  */
 static void
@@ -110,6 +110,19 @@ require_database_select(Oid relid, char relkind)
 {
     if (superuser())
         return;
+
+    /* The index of a TOAST relation is covered by the owning table too. */
+    if (relkind == RELKIND_INDEX)
+    {
+        Oid         heapoid = IndexGetRelation(relid, true);
+
+        if (OidIsValid(heapoid) &&
+            get_rel_relkind(heapoid) == RELKIND_TOASTVALUE)
+        {
+            relid = heapoid;
+            relkind = RELKIND_TOASTVALUE;
+        }
+    }
 
     if (relkind == RELKIND_TOASTVALUE)
     {

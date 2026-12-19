@@ -148,14 +148,14 @@ hand-written SQL hash on pgbench data; its results are in
 
 Workflows are in `.github/workflows`.  Pull requests and merges to `main` run
 a reduced PostgreSQL matrix (12, 16 and 19: the oldest, a middle and the newest
-version); macOS and FreeBSD arm64 (emulated, 20-30 minutes a job) run only 19
-there.  CI, Quality and CLI Integration run all of 12 to 19 on every platform
+version); macOS runs only 19 there, and FreeBSD arm64 (emulated, 15-30 minutes a
+job) does not run.  CI, Quality and CLI Integration run all of 12 to 19 on every platform
 nightly and when started by hand.  A workflow only runs on a pull request or
 push when the files it tests change.
 
 | Workflow | When | What |
 |---|---|---|
-| CI | PRs, `main`, nightly | Regression and TAP tests on Linux x86_64 and arm64, macOS arm64, Windows x64 (MinGW), FreeBSD amd64 and arm64 |
+| CI | PRs, `main`, nightly | Regression and TAP tests on Linux x86_64 and arm64, macOS arm64, Windows x64 (MinGW), FreeBSD amd64 and (nightly) arm64 |
 | Quality | PRs, `main`, nightly | Coverage (regression tests, uploaded to Codecov) and an ASAN/UBSAN build running every regression test except `parallel` |
 | CodeQL | every PR and `main` push, weekly | Static analysis of the C and Go sources |
 | C analysis | PRs, `main`, nightly | `clang-tidy` (`.clang-tidy`) against PostgreSQL 12 and 19 headers; nightly, by hand and on PRs labelled `valgrind`, every regression test under Valgrind memcheck on a PostgreSQL 19 built with `USE_VALGRIND` |

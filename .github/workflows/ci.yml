@@ -169,10 +169,10 @@ jobs:
       matrix:
         arch: [x86_64, aarch64]
         pg: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('[12,13,14,15,16,17,18,19]') || fromJSON('[12,16,19]') }}
-        # aarch64 runs under QEMU (20-30 minutes a job) and Linux arm64
-        # already tests aarch64 natively, so pull requests and pushes to
-        # main keep only PostgreSQL 19 there; nightly runs test every version.
-        exclude: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[]' || '[{"arch":"aarch64","pg":12},{"arch":"aarch64","pg":16}]') }}
+        # aarch64 runs under QEMU (15-30 minutes a job, three times the rest
+        # of a pull request).  Linux arm64 tests aarch64 natively and the
+        # x86_64 jobs test FreeBSD, so only nightly and manual runs have it.
+        exclude: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[]' || '[{"arch":"aarch64"}]') }}
 
     steps:
       - name: Checkout repository

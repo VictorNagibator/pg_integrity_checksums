@@ -67,6 +67,20 @@ go test ./...
 go vet ./...
 ```
 
+Run the quick checks of CI (C whitespace, spelling, release metadata,
+workflows, `gofmt`, `go vet`, `staticcheck`) before pushing:
+
+```bash
+make lint                       # or scripts/lint.sh CHECK... for some of them
+```
+
+To run them on every push, make them a Git hook:
+
+```bash
+printf '#!/bin/sh\nexec scripts/lint.sh\n' > .git/hooks/pre-push
+chmod +x .git/hooks/pre-push
+```
+
 Preview the documentation site at http://127.0.0.1:8000:
 
 ```bash

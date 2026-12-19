@@ -17,7 +17,7 @@ make installcheck REGRESS=types          # one regression test
 make installcheck enable_tap_tests=yes PROVE=prove                          # + TAP tests (IPC::Run)
 make installcheck enable_tap_tests=yes PROVE=prove PROVE_TESTS=test/t/008_strict.pl  # one TAP test
 ./run_tests.sh                           # clean, build, install (via sudo), start server if needed, test
-python3 .github/scripts/check_release_metadata.py   # version files agree
+make lint                                # quick CI checks: style, spelling, release metadata, workflows, Go; run before pushing
 bench/run_bench.sh                       # benchmark; diff output between builds: `result` column must be identical
 ```
 

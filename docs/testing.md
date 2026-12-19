@@ -99,6 +99,14 @@ Physical checksums are storage- and architecture-dependent by design.
     retried per relation, so strict mode names it and `strict = off` skips
     only that index
 
+### Quick checks
+
+`make lint` runs the checks of CI that need no server: C whitespace, spelling,
+release metadata, `actionlint`, `gofmt`, `go vet` and `staticcheck`.  It takes
+seconds after the first run, which downloads the Go tools; a check whose tool
+is missing is skipped with a message.  `scripts/lint.sh govulncheck` looks for
+known vulnerabilities as well.
+
 ### Static analysis and Valgrind
 
 `clang-tidy` reads `.clang-tidy` from the repository root.  Give it the

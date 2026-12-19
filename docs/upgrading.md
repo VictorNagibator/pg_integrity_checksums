@@ -37,6 +37,7 @@ contains do not change.  Releases not listed here kept every value.
 | Release | Values that change | What to do |
 |---|---|---|
 | Unreleased | Logical checksums of tables with virtual generated columns (PostgreSQL 18+), which were hashed as NULL | Recompute logical checksums of such tables; re-capture their baselines |
+| Unreleased | `pg_database_physical_checksum` with `include_toast = true` and `include_system = false`: the TOAST relations of system tables are no longer included.  Per-relation checksums do not change | Recompute stored values of such calls |
 | Unreleased | Logical checksums of rows with a geometric value (`point`, `lseg`, `box`, `line`, `path`, `polygon`, `circle`) that holds `-0`, or a NaN other than the one `'NaN'` gives | Recompute logical checksums of tables with such values |
 | Unreleased | Logical checksums of tables with a `regdatabase` column (PostgreSQL 19) | Recompute logical checksums of such tables |
 | 2.10.0 | Logical checksums computed with `fnv64` or `xxh3` of anything that contains a NULL (cells, rows, tables, indexes with nullable keys, databases, bucket/row/block checksums), at the top level or inside arrays, composites and ranges; CLI v2 baselines of such tables.  `fnv32` and `crc32c` values and physical checksums do not change | Re-capture v2 baselines and recompute stored 64-bit logical checksums |

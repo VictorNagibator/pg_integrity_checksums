@@ -101,6 +101,52 @@ relation_name_cmp(const void *a, const void *b)
 }
 
 /*
+ * system_toast_relations - TOAST relations of the system schemas' tables
+ *
+ * Returns their OIDs, sorted.  pg_class has no link from a TOAST relation to
+ * its table, so they are collected from the tables.
+ */
+static Oid *
+system_toast_relations(Oid infoschema_nsp, Snapshot snapshot, int *ntoast)
+{
+    Relation    pg_class_rel;
+    SysScanDesc scan;
+    HeapTuple   tuple;
+    int         capacity = 64;
+    int         n = 0;
+    Oid        *oids = palloc(capacity * sizeof(Oid));
+
+    pg_class_rel = table_open(RelationRelationId, AccessShareLock);
+    scan = systable_beginscan(pg_class_rel, InvalidOid, false, snapshot,
+                              0, NULL);
+    while ((tuple = systable_getnext(scan)) != NULL)
+    {
+        Form_pg_class form = (Form_pg_class) GETSTRUCT(tuple);
+
+        if (!OidIsValid(form->reltoastrelid) ||
+            (form->relnamespace != PG_CATALOG_NAMESPACE &&
+             (!OidIsValid(infoschema_nsp) ||
+              form->relnamespace != infoschema_nsp)))
+            continue;
+
+        if (n >= capacity)
+        {
+            capacity *= 2;
+            oids = repalloc(oids, capacity * sizeof(Oid));
+        }
+        oids[n++] = form->reltoastrelid;
+    }
+    systable_endscan(scan);
+    table_close(pg_class_rel, AccessShareLock);
+
+    if (n > 1)
+        qsort(oids, n, sizeof(Oid), oid_cmp_local);
+
+    *ntoast = n;
+    return oids;
+}
+
+/*
  * collect_database_items - the relations a database checksum covers
  *
  * Scans pg_class with the statement snapshot and returns the relations that
@@ -119,6 +165,8 @@ collect_database_items(const DatabaseScanOptions *opts, Snapshot snapshot,
     uint32      nitems = 0;
     uint32      capacity = 64;
     Oid         infoschema_nsp;
+    Oid        *system_toast = NULL;
+    int         nsystem_toast = 0;
 
     /*
      * information_schema is created by initdb, like pg_catalog, and is not
@@ -129,6 +177,10 @@ collect_database_items(const DatabaseScanOptions *opts, Snapshot snapshot,
      * system schema: only include_system brings it in.
      */
     infoschema_nsp = get_namespace_oid("information_schema", true);
+
+    if (opts->physical && opts->include_toast && !opts->include_system)
+        system_toast = system_toast_relations(infoschema_nsp, snapshot,
+                                              &nsystem_toast);
 
     items = (ChecksumRelationItem *) palloc(capacity * sizeof(ChecksumRelationItem));
     if (out != NULL)
@@ -174,10 +226,20 @@ collect_database_items(const DatabaseScanOptions *opts, Snapshot snapshot,
          * TOAST relations use a tuple format of their own.  A physical
          * checksum can hash their raw pages; a logical checksum already
          * covers the toast content when the parent table detoasts it.
+         * The TOAST relations of system tables, and their indexes, follow
+         * include_system like their tables.
          */
         if (relnamespace == PG_TOAST_NAMESPACE)
         {
+            Oid         toastoid = relid;
+
             if (!opts->physical || !opts->include_toast)
+                continue;
+            if (relkind == RELKIND_INDEX)
+                toastoid = IndexGetRelation(relid, true);
+            if (nsystem_toast > 0 &&
+                bsearch(&toastoid, system_toast, nsystem_toast, sizeof(Oid),
+                        oid_cmp_local) != NULL)
                 continue;
         }
         else if (!opts->include_system &&

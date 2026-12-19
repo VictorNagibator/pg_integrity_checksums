@@ -32,6 +32,11 @@ Unreleased
       no checksum, a cell checksum was that of a NULL, and with such a column
       in key_columns every row fell into one bucket.  A virtual column now
       hashes like a stored one.
+    - Fix (changes values): the physical database checksum functions with
+      include_toast and without include_system leave out the TOAST relations
+      of pg_catalog and information_schema tables.  They were always
+      included, so ANALYZE or DDL on any table changed the checksum of
+      unchanged user data.
 
 2.10.0  2026-12-16
 

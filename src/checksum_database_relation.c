@@ -101,8 +101,8 @@ toast_parent_relid(Oid toastoid)
  *
  * Superusers read everything.  Any other role that was granted EXECUTE on a
  * database function needs what the relation-level functions need: SELECT
- * on the table (for an index, on its table; for a TOAST relation, on the
- * table that owns it), and no row-level security in its way.  A checksum of a
+ * on the table (for an index, on its table; for a TOAST relation or its
+ * index, on the table that owns it), and no row-level security in its way.  A checksum of a
  * relation the role cannot read would tell something about its content.
  */
 static void
@@ -110,6 +110,19 @@ require_database_select(Oid relid, char relkind)
 {
     if (superuser())
         return;
+
+    /* The index of a TOAST relation is covered by the owning table too. */
+    if (relkind == RELKIND_INDEX)
+    {
+        Oid         heapoid = IndexGetRelation(relid, true);
+
+        if (OidIsValid(heapoid) &&
+            get_rel_relkind(heapoid) == RELKIND_TOASTVALUE)
+        {
+            relid = heapoid;
+            relkind = RELKIND_TOASTVALUE;
+        }
+    }
 
     if (relkind == RELKIND_TOASTVALUE)
     {
@@ -391,7 +404,7 @@ is_fatal_scan_error(int sqlerrcode)
  * hidden: it is not part of the database any more, and the checksum describes
  * the database without it.  A NOTICE says so.
  */
-bool
+static bool
 lock_relation_if_exists(Oid relid)
 {
     LockRelationOid(relid, AccessShareLock);
@@ -405,6 +418,123 @@ lock_relation_if_exists(Oid relid)
             (errmsg("relation with OID %u was dropped during the database checksum and is not included",
                     relid)));
     return false;
+}
+
+/*
+ * warn_relation_failed - report a relation that strict = off leaves out
+ *
+ * Parallel workers log to the server log; the leader emits a summary warning
+ * when it folds the workers' results.
+ */
+static void
+warn_relation_failed(Oid relid, const char *message)
+{
+    if (IsParallelWorker())
+        elog(LOG,
+             "skipping relation %u while computing database checksum: %s",
+             relid, message);
+    else
+        ereport(WARNING,
+                (errmsg("skipping relation %u while computing database checksum",
+                        relid),
+                 errdetail("%s", message)));
+}
+
+/*
+ * lock_scan_relations - lock the table (if any) and the relation of items[0]
+ *
+ * heapoid, unless invalid, is locked first; see compute_database_relation().
+ * Returns false, holding no lock, when the relation was dropped.  With
+ * strict = off, a lock that cannot be had (lock_timeout, a deadlock) does not
+ * end the scan: the n items, which the lock was for, are marked as failed
+ * and skipped.
+ */
+bool
+lock_scan_relations(ChecksumRelationItem *items, int n, Oid heapoid,
+                    uint32 *skipped)
+{
+    Oid         relid = items[0].reloid;
+    MemoryContext oldcontext = CurrentMemoryContext;
+    ResourceOwner oldowner = CurrentResourceOwner;
+    volatile bool heap_locked = false;
+    volatile bool locked = false;
+    int         i;
+
+    if (pg_integrity_checksums_strict
+#if PG_VERSION_NUM < 170000
+    /* No subtransactions in parallel mode; see compute_database_relation_locked() */
+        || IsInParallelMode()
+#endif
+        )
+    {
+        if (OidIsValid(heapoid))
+            LockRelationOid(heapoid, AccessShareLock);
+        if (lock_relation_if_exists(relid))
+            return true;
+        if (OidIsValid(heapoid))
+            UnlockRelationOid(heapoid, AccessShareLock);
+        return false;
+    }
+
+    BeginInternalSubTransaction(NULL);
+    MemoryContextSwitchTo(oldcontext);
+
+    /*
+     * The locks outlive the subtransaction, and the caller releases them:
+     * they must belong to its resource owner from the start.
+     */
+    CurrentResourceOwner = oldowner;
+
+    PG_TRY();
+    {
+        if (OidIsValid(heapoid))
+        {
+            LockRelationOid(heapoid, AccessShareLock);
+            heap_locked = true;
+        }
+        locked = lock_relation_if_exists(relid);
+
+        ReleaseCurrentSubTransaction();
+        MemoryContextSwitchTo(oldcontext);
+        CurrentResourceOwner = oldowner;
+    }
+    PG_CATCH();
+    {
+        int         sqlerrcode = geterrcode();
+        ErrorData  *edata;
+
+        if (is_fatal_scan_error(sqlerrcode))
+            PG_RE_THROW();
+
+        MemoryContextSwitchTo(oldcontext);
+        edata = CopyErrorData();
+        FlushErrorState();
+
+        RollbackAndReleaseCurrentSubTransaction();
+        MemoryContextSwitchTo(oldcontext);
+        CurrentResourceOwner = oldowner;
+
+        if (sqlerrcode != ERRCODE_LOCK_NOT_AVAILABLE &&
+            sqlerrcode != ERRCODE_T_R_DEADLOCK_DETECTED)
+            ReThrowError(edata);
+
+        for (i = 0; i < n; i++)
+        {
+            items[i].status = CHECKSUM_REL_ERROR;
+            items[i].sqlerrcode = sqlerrcode;
+            items[i].checksum = 0;
+            warn_relation_failed(items[i].reloid, edata->message);
+            if (skipped != NULL)
+                (*skipped)++;
+        }
+        FreeErrorData(edata);
+    }
+    PG_END_TRY();
+
+    if (!locked && heap_locked)
+        UnlockRelationOid(heapoid, AccessShareLock);
+
+    return locked;
 }
 
 /*
@@ -532,20 +662,7 @@ compute_database_relation_locked(ChecksumRelationItem *item, bool physical,
             ReThrowError(edata);
         }
 
-        /*
-         * Parallel workers log to the server log; the leader emits a summary
-         * warning when it folds the workers' results.
-         */
-        if (IsParallelWorker())
-            elog(LOG,
-                 "skipping relation %u while computing database checksum: %s",
-                 relid, edata->message);
-        else
-            ereport(WARNING,
-                    (errmsg("skipping relation %u while computing database checksum",
-                            relid),
-                     errdetail("%s", edata->message)));
-
+        warn_relation_failed(relid, edata->message);
         FreeErrorData(edata);
     }
     PG_END_TRY();
@@ -580,15 +697,14 @@ compute_database_relation(ChecksumRelationItem *item, bool physical,
      * with the scan; see pg_integrity_checksums_lock_index_table().
      */
     if (!physical && item->relkind == RELKIND_INDEX)
-        heapoid = pg_integrity_checksums_lock_index_table(item->reloid);
+        heapoid = IndexGetRelation(item->reloid, true);
 
-    if (lock_relation_if_exists(item->reloid))
-    {
-        compute_database_relation_locked(item, physical, algo, agg, skipped);
+    if (!lock_scan_relations(item, 1, heapoid, skipped))
+        return;
 
-        UnlockRelationOid(item->reloid, AccessShareLock);
-    }
+    compute_database_relation_locked(item, physical, algo, agg, skipped);
 
+    UnlockRelationOid(item->reloid, AccessShareLock);
     if (OidIsValid(heapoid))
         UnlockRelationOid(heapoid, AccessShareLock);
 }

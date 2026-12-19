@@ -77,24 +77,6 @@ page_checksum_require_storage(Relation rel)
 }
 
 /*
- * page_checksum_require_own_temp - reject temporary relations of other sessions
- *
- * Their pages live in the other backend's local buffers, so the file is not
- * a meaningful copy to verify.
- */
-static void
-page_checksum_require_own_temp(Relation rel)
-{
-    if (RELATION_IS_OTHER_TEMP(rel))
-    {
-        relation_close(rel, AccessShareLock);
-        ereport(ERROR,
-                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-                 errmsg("cannot access temporary tables of other sessions")));
-    }
-}
-
-/*
  * page_checksum_compute - data checksum of a page copy
  *
  * Same value as pg_checksum_page(), which asserts !PageIsNew() and so cannot
@@ -234,7 +216,7 @@ pg_page_checksum_read(Oid reloid, int32 blkno, bool from_disk,
     pg_integrity_checksums_require_select(reloid);
     page_checksum_require_storage(rel);
     if (from_disk)
-        page_checksum_require_own_temp(rel);
+        pg_integrity_checksums_require_own_temp(rel);
 
     nblocks = RelationGetNumberOfBlocks(rel);
 
@@ -371,7 +353,7 @@ pg_relation_page_checksum_status(PG_FUNCTION_ARGS)
     rel = relation_open(reloid, AccessShareLock);
     pg_integrity_checksums_require_select(reloid);
     page_checksum_require_storage(rel);
-    page_checksum_require_own_temp(rel);
+    pg_integrity_checksums_require_own_temp(rel);
 
     if (!DataChecksumsEnabled())
     {

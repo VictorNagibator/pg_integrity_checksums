@@ -37,11 +37,14 @@ FROM pg_database_physical_checksums(
          include_toast => true,
          relations => ARRAY['grant_s.t'::regclass, 'grant_s.grant_t_v_idx'::regclass,
                             (SELECT reltoastrelid FROM pg_class
-                             WHERE oid = 'grant_s.t'::regclass)::regclass],
+                             WHERE oid = 'grant_s.t'::regclass)::regclass,
+                            (SELECT i.indexrelid FROM pg_index i
+                             JOIN pg_class c ON c.reltoastrelid = i.indrelid
+                             WHERE c.oid = 'grant_s.t'::regclass)::regclass],
          algorithm => 'fnv64');
 GRANT SELECT ON grant_expected TO regress_grant_user;
 SET ROLE regress_grant_user;
--- The table, its index, its TOAST relation and the sequence: the same
+-- The table, its index, its TOAST relation with its index and the sequence: the same
 -- results as for the superuser.
 CREATE TEMP TABLE grant_actual AS
 SELECT 'logical' AS mode, rel_name, relkind, checksum, status
@@ -54,7 +57,10 @@ FROM pg_database_physical_checksums(
          include_toast => true,
          relations => ARRAY['grant_s.t'::regclass, 'grant_s.grant_t_v_idx'::regclass,
                             (SELECT reltoastrelid FROM pg_class
-                             WHERE oid = 'grant_s.t'::regclass)::regclass],
+                             WHERE oid = 'grant_s.t'::regclass)::regclass,
+                            (SELECT i.indexrelid FROM pg_index i
+                             JOIN pg_class c ON c.reltoastrelid = i.indrelid
+                             WHERE c.oid = 'grant_s.t'::regclass)::regclass],
          algorithm => 'fnv64');
 SELECT mode, relkind, status, count(*) AS n
 FROM grant_actual GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
@@ -63,18 +69,18 @@ FROM grant_actual GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
  logical  | S       | ok     | 1
  logical  | i       | ok     | 1
  logical  | r       | ok     | 1
- physical | i       | ok     | 1
+ physical | i       | ok     | 2
  physical | r       | ok     | 1
  physical | t       | ok     | 1
 (6 rows)
 
-SELECT (SELECT count(*) FROM grant_expected) = 6 AS six_relations,
+SELECT (SELECT count(*) FROM grant_expected) = 7 AS seven_relations,
        NOT EXISTS (SELECT * FROM grant_expected EXCEPT SELECT * FROM grant_actual)
        AND NOT EXISTS (SELECT * FROM grant_actual EXCEPT SELECT * FROM grant_expected)
        AS same_as_superuser;
- six_relations | same_as_superuser 
----------------+-------------------
- t             | t
+ seven_relations | same_as_superuser 
+-----------------+-------------------
+ t               | t
 (1 row)
 
 -- Parallel workers check the privilege as the calling role too.

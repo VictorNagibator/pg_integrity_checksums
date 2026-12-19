@@ -100,5 +100,24 @@ SELECT count(*) AS still_idle FROM pg_integrity_checksums_progress();
           0
 (1 row)
 
+-- Also in the same statement, when the error of the database scan is caught.
+SET progress_test.fail = on;
+DO $$
+BEGIN
+    BEGIN
+        PERFORM pg_database_logical_checksum();
+    EXCEPTION WHEN OTHERS THEN
+        RAISE NOTICE 'caught: %', SQLERRM;
+    END;
+    PERFORM pg_table_logical_checksum('progress_t');
+END $$;
+NOTICE:  caught: progress_fail
+RESET progress_test.fail;
+SELECT count(*) AS idle_after_caught_error FROM pg_integrity_checksums_progress();
+ idle_after_caught_error 
+-------------------------
+                       0
+(1 row)
+
 DROP TABLE progress_t, progress_bad;
 DROP FUNCTION progress_fail(integer);

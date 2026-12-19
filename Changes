@@ -1,5 +1,24 @@
 Revision history for pg_integrity_checksums (formerly pg_checksums)
 
+Unreleased
+
+    - Fix: table, row, bucket, block and index checksums of a temporary table
+      of another session fail with "cannot access temporary tables of other
+      sessions", as reading the table does.  On PostgreSQL 17 and later they
+      returned the checksum of its file, usually that of an empty table,
+      because the rows are in the other session's local buffers.
+    - Fix: a role with EXECUTE on the physical database checksum functions
+      and SELECT on the tables could not use include_toast: the index of a
+      TOAST relation was checked against the TOAST relation, which has no
+      grants, instead of the table that owns it.
+    - Fix: pg_integrity_checksums_progress() kept showing a database scan
+      that had ended, when its error was caught (by a PL/pgSQL exception
+      block) and the same statement then computed the checksum of a relation.
+    - Fix: with strict = off, a relation that cannot be locked (lock_timeout,
+      a deadlock) is skipped with a warning or reported as an error row,
+      like any other relation that fails.  It aborted the whole database
+      scan.  On PostgreSQL 12-16 this does not apply to a parallel scan.
+
 2.10.0  2026-12-16
 
     - Feature: pg_table_row_checksums() and pg_table_block_checksums() use

@@ -18,6 +18,11 @@ Unreleased
       a deadlock) is skipped with a warning or reported as an error row,
       like any other relation that fails.  It aborted the whole database
       scan.  On PostgreSQL 12-16 this does not apply to a parallel scan.
+    - Fix (changes values): -0 inside a geometric value (point, lseg, box,
+      line, path, polygon, circle) is hashed as 0 in logical checksums, as in
+      a float column, and so is every NaN as one value.  The two are equal,
+      but point '(-0,0)' and '(0,0)' had different checksums.  Only checksums
+      of rows with such a coordinate change.
 
 2.10.0  2026-12-16
 

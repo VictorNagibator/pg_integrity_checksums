@@ -351,3 +351,30 @@ DETAIL:  drop cascades to table test_types_reg.target
 drop cascades to type test_types_reg.ty
 drop cascades to function test_types_reg.fn(integer,text)
 DROP ROLE test_types_reg_role;
+-- Signed zero and NaN are canonical inside the geometric types too, and other
+-- coordinates still count.
+CREATE TABLE test_types_geo_a (p point, s lseg, b box, l line, h path, g polygon, c circle, pa point[]);
+CREATE TABLE test_types_geo_b (LIKE test_types_geo_a);
+CREATE TABLE test_types_geo_c (LIKE test_types_geo_a);
+INSERT INTO test_types_geo_a VALUES (
+    point(float8 '-0', 1), lseg(point(1, float8 '-0'), point(2, 3)),
+    box(point(1, 2), point(float8 '-0', float8 '-0')), '{1,-0,2}',
+    '[(-0,1),(2,-0)]', '((-0,1),(2,-0),(3,4))', circle(point(float8 '-0', 1), 2),
+    ARRAY[point(float8 '-0', 'NaN')]);
+INSERT INTO test_types_geo_b VALUES (
+    point(0, 1), lseg(point(1, 0), point(2, 3)),
+    box(point(1, 2), point(0, 0)), '{1,0,2}',
+    '[(0,1),(2,0)]', '((0,1),(2,0),(3,4))', circle(point(0, 1), 2),
+    ARRAY[point(0, 'NaN')]);
+INSERT INTO test_types_geo_c SELECT point(0, 2), s, b, l, h, g, c, pa FROM test_types_geo_b;
+SELECT bool_and(pg_table_logical_checksum('test_types_geo_a', a) =
+                pg_table_logical_checksum('test_types_geo_b', a)) AS geometric_zero_canonical,
+       bool_and(pg_table_logical_checksum('test_types_geo_c', a) <>
+                pg_table_logical_checksum('test_types_geo_b', a)) AS geometric_value_counts
+FROM unnest(ARRAY['fnv32', 'fnv64', 'crc32c', 'xxh3']) a;
+ geometric_zero_canonical | geometric_value_counts 
+--------------------------+------------------------
+ t                        | t
+(1 row)
+
+DROP TABLE test_types_geo_a, test_types_geo_b, test_types_geo_c;

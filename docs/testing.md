@@ -126,6 +126,14 @@ from the PostgreSQL source tree and run `make installcheck`; the steps are in
 `.github/workflows/analysis.yml`.  The whole suite takes about 15-30 minutes
 under memcheck.
 
+### Quick checks
+
+`make lint` runs the checks of CI that need no server: C whitespace, spelling,
+release metadata, `actionlint`, `gofmt`, `go vet` and `staticcheck`.  It takes
+seconds after the first run, which downloads the Go tools; a check whose tool
+is missing is skipped with a message.  `scripts/lint.sh govulncheck` looks for
+known vulnerabilities as well.
+
 ## Benchmark
 
 `bench/` measures the checksum functions on a generated data set (about

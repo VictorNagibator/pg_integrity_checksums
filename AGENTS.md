@@ -11,6 +11,7 @@ This file provides guidance to AI coding agents when working with code in this r
 Extension (all `make` targets accept `PG_CONFIG=/path/to/pg_config`):
 
 ```bash
+make lint                                # quick CI checks: style, spelling, release metadata, workflows, Go; run before pushing
 make && make install                     # build + install (PGXS)
 make installcheck                        # all regression tests (needs a running server; PGHOST/PGPORT/PGUSER)
 make installcheck REGRESS=types          # one regression test

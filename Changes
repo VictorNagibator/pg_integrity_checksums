@@ -18,6 +18,25 @@ Unreleased
       a deadlock) is skipped with a warning or reported as an error row,
       like any other relation that fails.  It aborted the whole database
       scan.  On PostgreSQL 12-16 this does not apply to a parallel scan.
+    - Fix (changes values): -0 inside a geometric value (point, lseg, box,
+      line, path, polygon, circle) is hashed as 0 in logical checksums, as in
+      a float column, and so is every NaN as one value.  The two are equal,
+      but point '(-0,0)' and '(0,0)' had different checksums.  Only checksums
+      of rows with such a coordinate change.
+    - Fix (changes values): a regdatabase column (PostgreSQL 19) is hashed by
+      the name of the database, as the other reg* types are hashed by name.
+      It was hashed as an OID, which a dump and restore changes.
+    - Fix (changes values): virtual generated columns (PostgreSQL 18+) are
+      part of logical checksums with their computed value.  They were hashed
+      as NULL, because they are not stored: changing the expression changed
+      no checksum, a cell checksum was that of a NULL, and with such a column
+      in key_columns every row fell into one bucket.  A virtual column now
+      hashes like a stored one.
+    - Fix (changes values): the physical database checksum functions with
+      include_toast and without include_system leave out the TOAST relations
+      of pg_catalog and information_schema tables.  They were always
+      included, so ANALYZE or DDL on any table changed the checksum of
+      unchanged user data.
 
 2.10.0  2026-12-16
 

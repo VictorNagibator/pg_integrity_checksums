@@ -124,7 +124,7 @@ compute_logical_group(ChecksumRelationItem *items, int n, ChecksumAlgo algo,
     state.aggs = palloc(sizeof(ChecksumAggregate) * n);
     for (i = 0; i < n; i++)
         checksum_agg_init_logical(&state.aggs[i], algo);
-    logical_row_hasher_init(&state.hasher, RelationGetDescr(rel), NULL);
+    logical_row_hasher_init(&state.hasher, rel, NULL);
 
     skip[0] = false;
     for (i = 0; i < state.nindexes; i++)

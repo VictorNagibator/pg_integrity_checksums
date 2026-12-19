@@ -9,10 +9,14 @@
 #include "fmgr.h"
 #include "access/heapam.h"
 #include "access/htup_details.h"
+#include "executor/executor.h"
 #include "miscadmin.h"
 #include "storage/bufmgr.h"
 #include "storage/bufpage.h"
 #include "storage/predicate.h"
+#if PG_VERSION_NUM >= 180000
+#include "rewrite/rewriteHandler.h"
+#endif
 #include "utils/builtins.h"
 #include "utils/memutils.h"
 #include "utils/rel.h"
@@ -397,19 +401,114 @@ pg_tuple_physical_checksum_algo(PG_FUNCTION_ARGS)
  *-------------------------------------------------------------------------
  */
 
+#if PG_VERSION_NUM >= 180000
+/*
+ * VirtualColumns - state to compute the virtual generated columns of a row
+ *
+ * A virtual column (PostgreSQL 18+) is not stored: heap_deform_tuple() returns
+ * NULL for it.  Its value is part of the row all the same, so it is computed
+ * as a query computes it.  PostgreSQL allows only built-in functions and types
+ * in these expressions, so no user code runs here.
+ */
+typedef struct VirtualColumns
+{
+    int         ncols;
+    int        *attidx;         /* 0-based attribute index of each column */
+    ExprState **exprs;
+    EState     *estate;
+    ExprContext *econtext;      /* reset before every row */
+    TupleTableSlot *slot;
+    Oid         reloid;
+} VirtualColumns;
+
+/* Returns NULL when the relation has no virtual column. */
+static VirtualColumns *
+virtual_columns_init(Relation rel)
+{
+    TupleDesc   tupdesc = RelationGetDescr(rel);
+    VirtualColumns *vc;
+    MemoryContext oldcontext;
+    int         i;
+
+    if (tupdesc->constr == NULL || !tupdesc->constr->has_generated_virtual)
+        return NULL;
+
+    vc = palloc0(sizeof(VirtualColumns));
+    vc->attidx = palloc(sizeof(int) * tupdesc->natts);
+    vc->exprs = palloc(sizeof(ExprState *) * tupdesc->natts);
+    vc->reloid = RelationGetRelid(rel);
+    vc->estate = CreateExecutorState();
+    vc->econtext = GetPerTupleExprContext(vc->estate);
+    vc->slot = MakeSingleTupleTableSlot(tupdesc, &TTSOpsHeapTuple);
+
+    oldcontext = MemoryContextSwitchTo(vc->estate->es_query_cxt);
+    for (i = 0; i < tupdesc->natts; i++)
+    {
+        Form_pg_attribute attr = TupleDescAttr(tupdesc, i);
+
+        if (attr->attisdropped ||
+            attr->attgenerated != ATTRIBUTE_GENERATED_VIRTUAL)
+            continue;
+
+        vc->attidx[vc->ncols] = i;
+        vc->exprs[vc->ncols] =
+            ExecPrepareExpr((Expr *) build_generation_expression(rel, i + 1),
+                            vc->estate);
+        vc->ncols++;
+    }
+    MemoryContextSwitchTo(oldcontext);
+
+    return vc;
+}
+
+/* Store the virtual columns of a tuple into its deformed values. */
+static void
+virtual_columns_compute(VirtualColumns *vc, HeapTuple tuple,
+                        Datum *values, bool *nulls)
+{
+    int         i;
+
+    ResetExprContext(vc->econtext);
+    ExecStoreHeapTuple(tuple, vc->slot, false);
+    vc->slot->tts_tableOid = vc->reloid;
+    vc->econtext->ecxt_scantuple = vc->slot;
+
+    for (i = 0; i < vc->ncols; i++)
+    {
+        int         att = vc->attidx[i];
+
+        values[att] = ExecEvalExprSwitchContext(vc->exprs[i], vc->econtext,
+                                                &nulls[att]);
+    }
+
+    ExecClearTuple(vc->slot);
+}
+
+static void
+virtual_columns_free(VirtualColumns *vc)
+{
+    ExecDropSingleTupleTableSlot(vc->slot);
+    FreeExecutorState(vc->estate);
+    pfree(vc->attidx);
+    pfree(vc->exprs);
+    pfree(vc);
+}
+#endif
+
 /*
  * logical_row_hasher_init - prepare to hash many rows of one relation
  *
  * Works out the live (non-dropped) columns and their ordinals once, and
  * allocates the deform arrays, the per-column type cache hints and a memory
- * context that is reset after every row.  The tuple descriptor must stay
- * valid while the hasher is in use, which holding a lock on the relation
- * guarantees.
+ * context that is reset after every row.  The caller holds a lock on the
+ * relation and keeps it open while the hasher is in use, which keeps the tuple
+ * descriptor valid.
  */
 void
-logical_row_hasher_init(LogicalRowHasher *hasher, TupleDesc tupdesc,
+logical_row_hasher_init(LogicalRowHasher *hasher, Relation rel,
                         TupleDesc order_desc)
 {
+    TupleDesc   tupdesc = RelationGetDescr(rel);
     int         natts = tupdesc->natts;
     int         i;
 
@@ -422,6 +521,11 @@ logical_row_hasher_init(LogicalRowHasher *hasher, TupleDesc tupdesc,
     hasher->rowcxt = AllocSetContextCreate(CurrentMemoryContext,
                                            "pg_integrity_checksums row",
                                            ALLOCSET_DEFAULT_SIZES);
+#if PG_VERSION_NUM >= 180000
+    hasher->virtcols = virtual_columns_init(rel);
+#else
+    hasher->virtcols = NULL;
+#endif
 
     if (order_desc == NULL)
     {
@@ -499,6 +603,10 @@ logical_columns_same_order(TupleDesc tupdesc, TupleDesc order_desc)
 void
 logical_row_hasher_free(LogicalRowHasher *hasher)
 {
+#if PG_VERSION_NUM >= 180000
+    if (hasher->virtcols != NULL)
+        virtual_columns_free(hasher->virtcols);
+#endif
     pfree(hasher->attidx);
     pfree(hasher->hints);
     pfree(hasher->values);
@@ -545,12 +653,18 @@ logical_row_hash(LogicalRowHasher *hasher, HeapTuple tuple, ChecksumAlgo algo)
  * The first step of logical_row_hash(), for callers that hash the same row
  * more than once (with logical_row_hash_values()) or read other values from
  * it.  By-reference values point into the tuple, so the tuple must stay
- * pinned until the caller resets hasher->rowcxt.
+ * pinned until the caller resets hasher->rowcxt.  Virtual generated columns
+ * are computed; their values are valid until the next row is deformed.
  */
 void
 logical_row_deform(LogicalRowHasher *hasher, HeapTuple tuple)
 {
     heap_deform_tuple(tuple, hasher->tupdesc, hasher->values, hasher->nulls);
+#if PG_VERSION_NUM >= 180000
+    if (hasher->virtcols != NULL)
+        virtual_columns_compute(hasher->virtcols, tuple,
+                                hasher->values, hasher->nulls);
+#endif
 }
 
 /*
@@ -607,7 +721,7 @@ pg_tuple_logical_checksum_internal(Relation rel, HeapTuple tuple, ChecksumAlgo a
     LogicalRowHasher hasher;
     uint64      checksum;
 
-    logical_row_hasher_init(&hasher, RelationGetDescr(rel), NULL);
+    logical_row_hasher_init(&hasher, rel, NULL);
     checksum = logical_row_hash(&hasher, tuple, algo);
     logical_row_hasher_free(&hasher);
 

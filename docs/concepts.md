@@ -55,6 +55,9 @@ Since 2.4 the value also does not depend on dropped columns (columns are
 identified by their position among the live columns) or on the session's
 `search_path` (user-defined types are identified by their unqualified name).
 It does not depend on `quote_all_identifiers` either.
+Generated columns are included with their value; a virtual one (PostgreSQL
+18+), which is not stored, is computed for every row, and an error in its
+expression fails the checksum as it fails a query.
 Renaming a table or one of its columns does not change the table's logical
 checksum.  The logical *database* checksum does change when a table or index is
 renamed or moved to another schema: it identifies each relation by its
@@ -66,7 +69,7 @@ that table changes the checksum of the tables that use it), and a plain
 `oid` column is hashed as the stored number, so it does not survive a dump and
 restore.  The `reg*` types (`regclass`, `regtype`, `regproc`, `regprocedure`,
 `regoper`, `regoperator`, `regconfig`, `regdictionary`, `regnamespace`,
-`regrole`, `regcollation`) are hashed by the qualified name of the object they
+`regrole`, `regcollation`, `regdatabase`) are hashed by the qualified name of the object they
 reference (a function or operator with its argument types), so they are
 stable across a dump and restore.
 

@@ -35,7 +35,7 @@ runs_to_check() {
     for workflow in $REQUIRED; do
         gh api "repos/$REPO/actions/workflows/$workflow/runs?branch=main&event=push&per_page=100" --jq "
             .workflow_runs as \$runs
-            | first($commits[] as \$c | \$runs[] | select(.head_sha == \$c))
+            | first(${commits}[] as \$c | \$runs[] | select(.head_sha == \$c))
               // {name: \"$workflow\", status: \"completed\", conclusion: \"no run found\", html_url: \"\"}
             | $fields"
     done

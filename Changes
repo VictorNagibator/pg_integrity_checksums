@@ -26,6 +26,12 @@ Unreleased
     - Fix (changes values): a regdatabase column (PostgreSQL 19) is hashed by
       the name of the database, as the other reg* types are hashed by name.
       It was hashed as an OID, which a dump and restore changes.
+    - Fix (changes values): virtual generated columns (PostgreSQL 18+) are
+      part of logical checksums with their computed value.  They were hashed
+      as NULL, because they are not stored: changing the expression changed
+      no checksum, a cell checksum was that of a NULL, and with such a column
+      in key_columns every row fell into one bucket.  A virtual column now
+      hashes like a stored one.
 
 2.10.0  2026-12-16
 

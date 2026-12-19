@@ -509,11 +509,30 @@ pg_cell_checksum_common(Oid reloid, ItemPointer tid, int32 attnum_arg,
      */
     LockBuffer(buffer, BUFFER_LOCK_UNLOCK);
 
-    value = heap_getattr(&heapTuple, attnum_arg, tupdesc, &isnull);
-    *out = pg_cell_checksum_canonical_algo(value, isnull,
-                                           attr->atttypid,
-                                           attr->atttypmod,
-                                           ordinal, algo);
+#if PG_VERSION_NUM >= 180000
+    if (attr->attgenerated == ATTRIBUTE_GENERATED_VIRTUAL)
+    {
+        LogicalRowHasher hasher;
+
+        /* Not stored: compute it, as the tuple checksum does. */
+        logical_row_hasher_init(&hasher, rel, NULL);
+        logical_row_deform(&hasher, &heapTuple);
+        *out = pg_cell_checksum_canonical_algo(hasher.values[attnum_arg - 1],
+                                               hasher.nulls[attnum_arg - 1],
+                                               attr->atttypid,
+                                               attr->atttypmod,
+                                               ordinal, algo);
+        logical_row_hasher_free(&hasher);
+    }
+    else
+#endif
+    {
+        value = heap_getattr(&heapTuple, attnum_arg, tupdesc, &isnull);
+        *out = pg_cell_checksum_canonical_algo(value, isnull,
+                                               attr->atttypid,
+                                               attr->atttypmod,
+                                               ordinal, algo);
+    }
 
     ReleaseBuffer(buffer);
     relation_close(rel, AccessShareLock);

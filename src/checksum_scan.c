@@ -454,7 +454,7 @@ scan_table_blocks_logical(Relation rel, ChecksumBlockSource *src,
 
     state.algo = algo;
     state.agg = agg;
-    logical_row_hasher_init(&state.hasher, RelationGetDescr(rel), order_desc);
+    logical_row_hasher_init(&state.hasher, rel, order_desc);
 
     scan_visible_tuples(rel, src, snapshot, bstrategy, false,
                         logical_tuple_visitor, &state);

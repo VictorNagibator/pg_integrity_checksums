@@ -16,6 +16,7 @@ make installcheck                        # all regression tests (needs a running
 make installcheck REGRESS=types          # one regression test
 make installcheck enable_tap_tests=yes PROVE=prove                          # + TAP tests (IPC::Run)
 make installcheck enable_tap_tests=yes PROVE=prove PROVE_TESTS=test/t/008_strict.pl  # one TAP test
+scripts/dev.sh [--tap] [test ...]        # same on a throwaway server and install copy: no sudo, no running server; tests are names or test/t/*.pl
 ./run_tests.sh                           # clean, build, install (via sudo), start server if needed, test
 python3 .github/scripts/check_release_metadata.py   # version files agree
 bench/run_bench.sh                       # benchmark; diff output between builds: `result` column must be identical
@@ -24,7 +25,7 @@ bench/run_bench.sh                       # benchmark; diff output between builds
 - The Makefile forces PGXS header dependency tracking (`override autodepend = yes`, files in `.deps/`), so editing `checksum_internal.h` rebuilds its dependents. Run `make clean` when switching `PG_CONFIG` (stale objects against other headers have crashed parallel workers).
 - A regression test is a pair `test/sql/<name>.sql` + `test/expected/<name>.out`; `REGRESS` picks up every file in `test/sql` (alphabetical order, so tests must not depend on each other). Only update `test/expected/*.out` after reviewing `regression.diffs`; they must match byte for byte.
 - When switching between two PG installs, use `pg_ctl stop` + `pg_ctl start` from the other install; `pg_ctl restart` reuses the old binary from `postmaster.opts`.
-- `docs/testing.md` explains running TAP against a relocated copy of a PG install tree when the system install isn't writable.
+- `scripts/dev.sh` covers a system install that isn't writable; TAP needs `TAP_PERL_DIR` when the install was built without `--enable-tap-tests` (`docs/testing.md`).
 
 CLI (`cd cli`):
 

@@ -31,6 +31,7 @@ The repository contains:
 | `cli/` | the Go CLI and the GitHub Action (`cli/action.yml`) |
 | `docs/`, `mkdocs.yml` | the documentation site |
 | `docker/` | the PostgreSQL image with the extension |
+| `scripts/` | helpers for local development |
 | `demo/` | the recorded terminal demo in the README |
 | `.github/` | workflows, release scripts, templates, this guide, the security policy and the code of conduct |
 
@@ -41,7 +42,19 @@ make PG_CONFIG=/path/to/pg_config
 make PG_CONFIG=/path/to/pg_config install
 ```
 
-Run the regression tests against a running PostgreSQL instance:
+The shortest way to test a change is `scripts/dev.sh`.  It needs neither
+`sudo` nor a running server: it installs the extension into a temporary copy of
+the PostgreSQL install, starts a temporary cluster there and removes both at
+the end (see [Testing](../docs/testing.md#throwaway-server)):
+
+```bash
+scripts/dev.sh                  # every regression test
+scripts/dev.sh types fnv64      # these tests
+scripts/dev.sh --tap            # regression and TAP tests
+```
+
+To do the same by hand, run the regression tests against a running PostgreSQL
+instance:
 
 ```bash
 make PG_CONFIG=/path/to/pg_config installcheck

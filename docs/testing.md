@@ -13,21 +13,28 @@ make installcheck
 make installcheck enable_tap_tests=yes PROVE=prove
 ```
 
-If your PostgreSQL installation is not writable by you (a system package, or a
-tree installed by root), run the TAP tests against a private copy: an install
-tree is relocatable, so copy it, install the extension into the copy and run
-`prove` with that copy's `bin` first on `PATH`:
+### Throwaway server
+
+`scripts/dev.sh` builds the working tree and tests it without `sudo` and
+without a running server.  It copies the PostgreSQL install to a temporary
+directory (an install tree is relocatable), installs the extension into the
+copy, starts a cluster that listens only on a socket and removes everything at
+the end; when a test fails, the directory is kept and its path printed.
 
 ```bash
-cp -a /usr/local/pgsql /tmp/pginst            # or any installed PostgreSQL tree
-export PG_CONFIG=/tmp/pginst/bin/pg_config
-make && make install                           # installs into the copy
-B=/tmp/pginst
-mkdir -p tmp_check
-TESTLOGDIR=$PWD/tmp_check/log TESTDATADIR=$PWD/tmp_check PGPORT=65432 \
-PATH="$B/bin:$PATH" PG_REGRESS=$B/lib/pgxs/src/test/regress/pg_regress \
-prove -I $B/lib/pgxs/src/test/perl -I . test/t/*.pl
+scripts/dev.sh                              # every regression test
+scripts/dev.sh types fnv64                  # these regression tests
+scripts/dev.sh test/t/008_strict.pl         # one TAP test
+scripts/dev.sh --tap                        # every regression and TAP test
+scripts/dev.sh --psql                       # psql with the extension installed
+PG_CONFIG=/path/to/pg_config scripts/dev.sh # another PostgreSQL
 ```
+
+It needs an install whose files are all under one prefix, as a build from
+source has; the Debian and Ubuntu packages are split over several directories.
+TAP tests need the Perl modules that `--enable-tap-tests` installs; for an
+install without them, set `TAP_PERL_DIR` to `src/test/perl` of the matching
+PostgreSQL source.
 
 See [Continuous integration](#continuous-integration) for where these suites
 run automatically.

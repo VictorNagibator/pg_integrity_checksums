@@ -20,7 +20,8 @@ extern void compute_database_relation(ChecksumRelationItem *item, bool physical,
                                       ChecksumAlgo algo, ChecksumAggregate *agg,
                                       uint32 *skipped);
 extern bool is_fatal_scan_error(int sqlerrcode);
-extern bool lock_relation_if_exists(Oid relid);
+extern bool lock_scan_relations(ChecksumRelationItem *items, int n,
+                                Oid heapoid, uint32 *skipped);
 extern const char *skipped_status_reason(uint8 status);
 
 /* checksum_database_group.c */

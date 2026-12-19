@@ -14,6 +14,10 @@ Unreleased
     - Fix: pg_integrity_checksums_progress() kept showing a database scan
       that had ended, when its error was caught (by a PL/pgSQL exception
       block) and the same statement then computed the checksum of a relation.
+    - Fix: with strict = off, a relation that cannot be locked (lock_timeout,
+      a deadlock) is skipped with a warning or reported as an error row,
+      like any other relation that fails.  It aborted the whole database
+      scan.  On PostgreSQL 12-16 this does not apply to a parallel scan.
 
 2.10.0  2026-12-16
 

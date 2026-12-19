@@ -139,6 +139,7 @@ otherwise look like "nothing changed".
 | Corrupt page, unreadable file | the original error, with a `CONTEXT` line naming the relation | skipped, `WARNING` per relation plus the summary `WARNING` |
 | Relation dropped while the scan runs | left out with a `NOTICE` (it is no longer part of the database) | left out with a `NOTICE` |
 | Unlogged table on a standby (it has no data there) | error naming the table | skipped with a `WARNING` |
+| Relation that cannot be locked (`lock_timeout`, deadlock) | the original error | skipped, `WARNING` per relation plus the summary `WARNING` |
 | Query cancellation, `statement_timeout`, out of memory, shutdown | always propagated | always propagated |
 
 An error looks like this:

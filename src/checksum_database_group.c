@@ -274,7 +274,7 @@ void
 compute_database_group(ChecksumRelationItem *items, int n, ChecksumAlgo algo,
                        ChecksumAggregate *agg, uint32 *skipped)
 {
-    if (!lock_relation_if_exists(items[0].reloid))
+    if (!lock_scan_relations(items, n, InvalidOid, skipped))
         return;
 
     compute_database_group_locked(items, n, algo, agg, skipped);

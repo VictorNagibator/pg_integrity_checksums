@@ -164,6 +164,7 @@ push when the files it tests change.
 | Docs | PRs, `main` | `mkdocs build --strict`; deploys the site from `main` |
 | CI Gate | every PR | Waits for all other checks on the PR and fails if any failed; the single required check |
 | Workflow Lint | PRs, `main` | `actionlint` on the workflows |
+| Cache Cleanup | closed PRs | Deletes the PR's caches, which no other branch can read, to keep the repository under GitHub's 10 GB limit |
 | Style | every PR and `main` push | No tabs or trailing whitespace in `src/`; spell check with `typos` (`.typos.toml`) |
 | Scorecard | `main`, weekly | OpenSSF Scorecard supply-chain checks, results in code scanning |
 | CLI | PRs, `main`, weekly | Go unit tests, `-race`, `go vet`, build, Codecov upload; `gofmt`, `staticcheck` and `govulncheck` |

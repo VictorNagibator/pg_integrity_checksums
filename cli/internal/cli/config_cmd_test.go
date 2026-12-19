@@ -150,3 +150,33 @@ func TestConfigSourceTarget(t *testing.T) {
 		t.Fatalf("empty source: code=%d err=%q", code, errOut)
 	}
 }
+
+func TestConfigRejectsUnknownKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.yaml")
+	for _, body := range []string{
+		"profiles:\n  a:\n    exclude_tabel: [app.secret]\n",
+		"defualt: a\nprofiles:\n  a: {}\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, _, errOut := runCLI("config", "validate", "--config", path); code != 2 || !strings.Contains(errOut, "not found in type") {
+			t.Errorf("%q: code=%d err=%s", body, code, errOut)
+		}
+	}
+}
+
+func TestConfigShowUsesProfileEnvironment(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.yaml")
+	body := "default: a\nprofiles:\n  a: {baseline: a.json}\n  b: {baseline: b.json}\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGICS_PROFILE", "b")
+	if code, out, errOut := runCLI("config", "show", "--config", path); code != 0 || !strings.Contains(out, "profile: b\n") {
+		t.Fatalf("code=%d out=%s err=%s", code, out, errOut)
+	}
+	if _, out, _ := runCLI("config", "show", "--config", path, "--profile", "a"); !strings.Contains(out, "profile: a\n") {
+		t.Fatalf("--profile does not override PGICS_PROFILE: %s", out)
+	}
+}

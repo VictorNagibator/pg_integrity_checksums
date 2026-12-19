@@ -12,6 +12,10 @@ Unreleased
       such a baseline, and compare fails when its filters match no table.
       An empty database, or an existing schema without tables, still
       captures an empty baseline.
+    - Fix: an unknown key in the config file is an error.  A misspelled key
+      (exclude_tabel) was ignored, also by config validate.
+    - Fix: config show selects the profile named by PGICS_PROFILE, as the
+      other commands do.
 
 0.8.1   2026-12-16
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 
@@ -95,6 +96,9 @@ func runConfigShow(args []string, stdout, stderr io.Writer) int {
 		return commandError(stderr, errors.New("no config file found"))
 	}
 	name := *profileName
+	if name == "" {
+		name = strings.TrimSpace(os.Getenv("PGICS_PROFILE"))
+	}
 	if name == "" {
 		name = f.Default
 	}

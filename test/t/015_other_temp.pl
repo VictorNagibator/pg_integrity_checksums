@@ -25,10 +25,10 @@ $node->safe_psql('postgres', 'CREATE EXTENSION pg_integrity_checksums');
 
 my $owner = $node->background_psql('postgres');
 $owner->query_safe(
-    q{CREATE TEMP TABLE ot (id int PRIMARY KEY, v text);
-      INSERT INTO ot SELECT g, 'x' || g FROM generate_series(1, 1000) g;});
-my $tab = $owner->query_safe(q{SELECT 'ot'::regclass::oid});
-my $idx = $owner->query_safe(q{SELECT 'ot_pkey'::regclass::oid});
+    q{CREATE TEMP TABLE tmp_t (id int PRIMARY KEY, v text);
+      INSERT INTO tmp_t SELECT g, 'x' || g FROM generate_series(1, 1000) g;});
+my $tab = $owner->query_safe(q{SELECT 'tmp_t'::regclass::oid});
+my $idx = $owner->query_safe(q{SELECT 'tmp_t_pkey'::regclass::oid});
 $tab =~ s/\s+//g;
 $idx =~ s/\s+//g;
 
@@ -52,7 +52,7 @@ foreach my $call (
 }
 
 # The session itself can read it, and the database scan leaves it out.
-like($owner->query_safe(q{SELECT count(*) FROM pg_table_row_checksums('ot', 1, NULL)}),
+like($owner->query_safe(q{SELECT count(*) FROM pg_table_row_checksums('tmp_t', 1, NULL)}),
     qr/1000/, 'the owning session reads its table');
 is($node->safe_psql('postgres',
         "SELECT count(*) FROM pg_database_logical_checksums() WHERE relid IN ($tab, $idx)"),

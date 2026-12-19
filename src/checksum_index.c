@@ -186,6 +186,7 @@ pg_index_physical_checksum_calc(Oid indexoid, bool check_privileges,
     /* Indexes derive their ACL from the underlying heap relation. */
     if (check_privileges)
         pg_integrity_checksums_require_select(indexoid);
+    pg_integrity_checksums_require_own_temp(idxRel);
 
     /*
      * A partitioned index has no storage of its own; aggregate the checksums
@@ -694,6 +695,7 @@ pg_index_logical_checksum_accum(Oid indexoid, bool check_privileges,
 
     if (check_privileges)
         pg_integrity_checksums_require_select(indexoid);
+    pg_integrity_checksums_require_own_temp(idxRel);
 
     if (idxRel->rd_rel->relkind == RELKIND_PARTITIONED_INDEX)
     {

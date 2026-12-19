@@ -91,17 +91,37 @@ pg_integrity_checksums_require_select(Oid reloid)
 }
 
 /*
+ * pg_integrity_checksums_require_own_temp - reject temporary relations of other sessions
+ *
+ * Their pages live in the other backend's local buffers, so the file is not
+ * a meaningful copy to read.  Not every read path of the server checks this:
+ * a scan through a read stream (PostgreSQL 17+) read the stale file, often
+ * empty, without an error.
+ */
+void
+pg_integrity_checksums_require_own_temp(Relation rel)
+{
+    if (RELATION_IS_OTHER_TEMP(rel))
+        ereport(ERROR,
+                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                 errmsg("cannot access temporary tables of other sessions")));
+}
+
+/*
  * pg_integrity_checksums_check_relation_kind - reject unsupported relation kinds
  *
  * Ordinary tables and materialized views always pass.  Partitioned tables
  * and TOAST relations pass only when the caller says it can handle them;
- * indexes, sequences and every other kind raise an error.
+ * indexes, sequences and every other kind raise an error.  So does a
+ * temporary relation of another session.
  */
 void
 pg_integrity_checksums_check_relation_kind(Relation rel, bool allow_toast,
                                  bool allow_partitioned)
 {
     char        relkind = rel->rd_rel->relkind;
+
+    pg_integrity_checksums_require_own_temp(rel);
 
     if (relkind == RELKIND_RELATION || relkind == RELKIND_MATVIEW)
     {

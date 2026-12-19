@@ -12,6 +12,7 @@
 
 /* Relation, page and tuple validation. */
 extern void pg_integrity_checksums_require_select(Oid reloid);
+extern void pg_integrity_checksums_require_own_temp(Relation rel);
 extern void pg_integrity_checksums_check_relation_kind(Relation rel,
                                                        bool allow_toast,
                                                        bool allow_partitioned);

@@ -63,3 +63,9 @@ print-regress:
 	@echo $(REGRESS)
 
 .PHONY: print-regress
+
+# The quick checks of CI: style, spelling, release metadata, workflows, Go.
+lint:
+	@scripts/lint.sh
+
+.PHONY: lint

@@ -19,6 +19,7 @@ make installcheck enable_tap_tests=yes PROVE=prove PROVE_TESTS=test/t/008_strict
 scripts/dev.sh [--tap] [test ...]        # same on a throwaway server and install copy: no sudo, no running server; tests are names or test/t/*.pl
 ./run_tests.sh                           # clean, build, install (via sudo), start server if needed, test
 python3 .github/scripts/check_release_metadata.py   # version files agree
+scripts/golden.sh [BASE]                 # every checksum value, working tree vs BASE (default: merge base with main); needs no server
 bench/run_bench.sh                       # benchmark; diff output between builds: `result` column must be identical
 ```
 
@@ -57,6 +58,7 @@ CLI (`cli/internal/`): `cli` (command dispatch, flags, output/JUnit; stdout is d
 ## Compatibility rules
 
 - **Logical checksum values are a compatibility boundary.** Any change that alters existing values invalidates user baselines: it must be called out in `Changes` and `docs/upgrading.md` ("which upgrades change checksum values"). Don't change it silently.
+- Run `scripts/golden.sh` after any change to hashing, aggregation, scans or parallel code: the regression tests mostly compare values with each other and can pass when all of them change. A PR that changes values on purpose needs the `changes-values` label, or the Golden values check fails. A change that adds a path with its own hashing code adds an object to `test/golden/setup.sql`.
 - SQL API changes need a new full install script `sql/pg_integrity_checksums--X.Y.Z.sql` and an upgrade script `--PREV--X.Y.Z.sql`, plus `default_version` in the `.control` file and both versions in `META.json` (checked by CI's Release Metadata workflow).
 - User-visible changes go under `Unreleased` in `Changes` (extension) or `cli/Changes` (CLI), and in `docs/`.
 - Extension and CLI are released independently (`vX.Y.Z` vs `cli-vX.Y.Z` tags from `main`).

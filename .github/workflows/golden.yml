@@ -15,6 +15,9 @@ on:
       - "test/golden/**"
       - "scripts/golden.sh"
       - "scripts/lib.sh"
+      - ".github/actions/setup-postgres/**"
+      - ".github/scripts/*postgres.sh"
+      - ".github/scripts/pg-*.sh"
       - ".github/workflows/golden.yml"
 
 permissions:
@@ -31,8 +34,6 @@ jobs:
     name: Golden values (PostgreSQL ${{ matrix.pg }})
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    env:
-      PG: ${{ matrix.pg }}
     strategy:
       fail-fast: false
       matrix:
@@ -44,40 +45,13 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
-      - name: Resolve pinned PostgreSQL source
-        id: pgref
-        run: echo "ref=$(bash .github/scripts/pg-source-ref.sh "$PG")" >> "$GITHUB_OUTPUT"
-
-      - name: Restore PostgreSQL build cache
-        id: pg-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Set up PostgreSQL ${{ matrix.pg }}
+        uses: ./.github/actions/setup-postgres
         with:
-          path: ${{ runner.temp }}/pggolden
-          key: pg-golden-${{ matrix.pg }}-${{ steps.pgref.outputs.ref }}-u2604-v1
-
-      - name: Build PostgreSQL ${{ matrix.pg }} if not cached
-        if: steps.pg-cache.outputs.cache-hit != 'true'
-        env:
-          PG_REF: ${{ steps.pgref.outputs.ref }}
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential bison flex
-          curl -sSfL -o "$RUNNER_TEMP/pg.tar.gz" \
-            "https://github.com/postgres/postgres/archive/${PG_REF}.tar.gz"
-          mkdir "$RUNNER_TEMP/pgsrc"
-          tar -xzf "$RUNNER_TEMP/pg.tar.gz" -C "$RUNNER_TEMP/pgsrc" --strip-components=1
-          CFLAGS="$(bash .github/scripts/pg-cflags.sh "$PG") -O2"
-          export CFLAGS
-          prefix="$RUNNER_TEMP/pggolden"
-          cd "$RUNNER_TEMP/pgsrc"
-          ./configure --prefix="$prefix" --without-icu --without-readline \
-            --without-zlib --without-llvm
-          make -j"$(nproc)"
-          make install
+          version: ${{ matrix.pg }}
 
       - name: Compare checksum values with the target branch
         env:
-          PG_CONFIG: ${{ runner.temp }}/pggolden/bin/pg_config
           ALLOW: ${{ contains(github.event.pull_request.labels.*.name, 'changes-values') }}
         run: |
           args=()

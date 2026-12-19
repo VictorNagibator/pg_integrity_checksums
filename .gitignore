@@ -42,3 +42,7 @@ site/
 
 # Python virtualenv for the documentation site
 .venv/
+
+# Personal Claude Code settings and worktrees
+.claude/settings.local.json
+.claude/worktrees/

@@ -73,4 +73,5 @@ CLI (`cli/internal/`): `cli` (command dispatch, flags, output/JUnit; stdout is d
 - Keep commits small and focused: one logical change per commit (e.g. a refactor, a behavior change with its test, a docs update, a version bump are separate commits). Don't bundle unrelated changes into one large commit; if a change grows, split it into a sequence of commits that each build and pass tests.
 - Every behavior change gets a regression test. Don't commit `*.o`, `*.so` or test output.
 - CI on PRs and `main` pushes runs PG 12, 16 and 19 (macOS and FreeBSD arm64: 19 only); the full 12–19 matrix runs nightly and on manual dispatch. **CI Gate** is the single required check.
+- `.claude/settings.json` is shared: Claude Code runs `.claude/hooks/pre-push.py` before `git push` (lint, and golden values when `src/` or `third_party/` changed) and asks before pushing tags, releasing or merging. Personal settings go into `.claude/settings.local.json`.
 - Follow PR template (`.github/pull_request_template.md`) when creating PR

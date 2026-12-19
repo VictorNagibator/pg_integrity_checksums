@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(make lint)",
+      "Bash(scripts/lint.sh)",
+      "Bash(scripts/lint.sh *)",
+      "Bash(scripts/dev.sh)",
+      "Bash(scripts/dev.sh *)",
+      "Bash(scripts/golden.sh)",
+      "Bash(scripts/golden.sh *)",
+      "Bash(go test *)",
+      "Bash(go vet *)",
+      "Bash(gh pr view *)",
+      "Bash(gh pr list *)",
+      "Bash(gh pr diff *)",
+      "Bash(gh pr checks *)",
+      "Bash(gh run list *)",
+      "Bash(gh run view *)"
+    ],
+    "ask": [
+      "Bash(git push *--tags*)",
+      "Bash(git push *--follow-tags*)",
+      "Bash(git push * v*)",
+      "Bash(git push * cli-v*)",
+      "Bash(git push *refs/tags/*)",
+      "Bash(gh release *)",
+      "Bash(gh pr merge *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-push.py\"",
+            "timeout": 300,
+            "statusMessage": "Checking before git push"
+          }
+        ]
+      }
+    ]
+  }
+}

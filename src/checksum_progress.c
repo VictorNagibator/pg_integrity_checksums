@@ -63,10 +63,14 @@
 
 /*
  * The database scan of this backend, if one is running.  An error that ends
- * the scan does not reset database_active, so it only counts for the
- * statement that started it.
+ * the scan skips checksum_progress_end_database(), so the scan only counts for
+ * the statement that started it, and until the subtransaction it runs in is
+ * aborted: a PL/pgSQL exception block may catch the error, and a relation
+ * scan that follows in the same statement is not part of the failed scan.
  */
 static bool database_active = false;
+static SubTransactionId database_subxact = InvalidSubTransactionId;
+static bool database_callback_registered = false;
 static TimestampTz database_statement = 0;
 static int64 database_total = 0;
 static int64 database_finished = 0;
@@ -189,6 +193,14 @@ start_database_command(void)
     return true;
 }
 
+static void
+database_subxact_callback(SubXactEvent event, SubTransactionId mySubid,
+                          SubTransactionId parentSubid, void *arg)
+{
+    if (event == SUBXACT_EVENT_ABORT_SUB && mySubid == database_subxact)
+        database_active = false;
+}
+
 static bool
 database_scan_running(void)
 {
@@ -252,6 +264,13 @@ checksum_progress_end_relation(bool started)
 bool
 checksum_progress_begin_database(uint32 nrelations)
 {
+    if (!database_callback_registered)
+    {
+        RegisterSubXactCallback(database_subxact_callback, NULL);
+        database_callback_registered = true;
+    }
+    database_subxact = GetCurrentSubTransactionId();
+
     database_total = nrelations;
     database_finished = 0;
     database_claimed = 0;

@@ -11,6 +11,9 @@ Unreleased
       and SELECT on the tables could not use include_toast: the index of a
       TOAST relation was checked against the TOAST relation, which has no
       grants, instead of the table that owns it.
+    - Fix: pg_integrity_checksums_progress() kept showing a database scan
+      that had ended, when its error was caught (by a PL/pgSQL exception
+      block) and the same statement then computed the checksum of a relation.
 
 2.10.0  2026-12-16
 

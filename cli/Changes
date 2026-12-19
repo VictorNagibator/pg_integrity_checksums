@@ -6,6 +6,12 @@ Unreleased
       an error.  It used to match nothing, silently: an excluded table was
       captured, and an included one left out.  config validate checks the
       patterns of the profiles too.
+    - Fix: capture fails when --table matches no table or --schema matches no
+      schema.  It wrote an empty baseline and exited with 0, and verify then
+      passed forever without checking anything.  verify and update refuse
+      such a baseline, and compare fails when its filters match no table.
+      An empty database, or an existing schema without tables, still
+      captures an empty baseline.
 
 0.8.1   2026-12-16
 

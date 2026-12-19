@@ -33,14 +33,18 @@ const (
 // Options controls one snapshot. ToolVersion is copied into the baseline;
 // Workers and Timeout map to the extension GUC and statement_timeout.
 type Options struct {
-	ToolVersion string
-	Kind        string
-	Hash        string
-	Scope       baseline.Scope
-	Workers     int
-	Timeout     time.Duration
-	Strict      bool
-	Progress    func(string)
+	// RequireMatch fails a snapshot without objects when the include filters
+	// of the scope match nothing (a misspelled --schema, say); see
+	// checkScopeMatches.
+	RequireMatch bool
+	ToolVersion  string
+	Kind         string
+	Hash         string
+	Scope        baseline.Scope
+	Workers      int
+	Timeout      time.Duration
+	Strict       bool
+	Progress     func(string)
 	// Warning, when set, receives non-fatal notices about the capture.
 	Warning func(string)
 
@@ -236,6 +240,12 @@ func Snapshot(ctx context.Context, db *sql.DB, opts Options) (*baseline.Baseline
 		return nil, err
 	}
 
+	if opts.RequireMatch && len(candidates) == 0 {
+		if err := checkScopeMatches(ctx, tx, opts.Scope); err != nil {
+			return nil, err
+		}
+	}
+
 	if opts.ChangedOnly && opts.Kind != baseline.KindLogical {
 		return nil, errors.New("--changed-since is supported only for logical checksums")
 	}
@@ -282,6 +292,38 @@ func Snapshot(ctx context.Context, db *sql.DB, opts Options) (*baseline.Baseline
 		return nil, fmt.Errorf("commit snapshot: %w", err)
 	}
 	return b, nil
+}
+
+// checkScopeMatches explains an empty result. An empty database, or an
+// existing schema without tables, is a valid scope: objects that appear there
+// later are reported as new. A --table filter that matches no table, or a
+// --schema filter that matches no schema, is most likely misspelled, and the
+// empty baseline would verify clean forever without checking anything.
+func checkScopeMatches(ctx context.Context, q Querier, scope baseline.Scope) error {
+	if len(scope.Tables) > 0 {
+		return fmt.Errorf("no object matches the scope (table: %s)", strings.Join(scope.Tables, ", "))
+	}
+	if len(scope.Schemas) == 0 {
+		return nil
+	}
+	rows, err := q.QueryContext(ctx, "SELECT nspname FROM pg_catalog.pg_namespace")
+	if err != nil {
+		return fmt.Errorf("read schemas: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		if matchesSchema(scope.Schemas, name) && (scope.IncludeSystem || !isSystemSchema(name)) {
+			return rows.Err()
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return fmt.Errorf("no schema matches the scope (schema: %s)", strings.Join(scope.Schemas, ", "))
 }
 
 // setSessionLimits applies opts.Timeout and opts.Workers to the snapshot

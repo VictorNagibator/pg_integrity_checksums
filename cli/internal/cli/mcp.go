@@ -116,9 +116,9 @@ func runMCP(ctx context.Context, args []string, stderr io.Writer) int {
 		Connect:   pgdb.ConnectOptions{Timeout: *connectTimeout, ApplicationName: *applicationName},
 		Side:      pgdb.SideOptions{Workers: *workers, Timeout: *timeout},
 		Scope:     scope,
-		ShowKeys: showKeys,
-		MaxRows:  *maxRows,
-		Version:  Version,
+		ShowKeys:  showKeys,
+		MaxRows:   *maxRows,
+		Version:   Version,
 	})
 	defer state.Close()
 	fmt.Fprintln(stderr, "pg_integrity_checksums mcp: serving MCP on stdin/stdout")

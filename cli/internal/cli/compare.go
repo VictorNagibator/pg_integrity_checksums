@@ -188,6 +188,9 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return commandError(stderr, err)
 	}
 	defer closeOutput()
+	if report.Summary.Tables == 0 && len(schemas)+len(tables) > 0 {
+		return commandError(stderr, errors.New("no table of either database matches the scope"))
+	}
 	if *formatValue == "json" {
 		if err := encodeJSON(out, report); err != nil {
 			return commandError(stderr, err)

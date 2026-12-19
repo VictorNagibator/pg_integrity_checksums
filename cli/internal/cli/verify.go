@@ -135,12 +135,15 @@ func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		Kind:        oldB.Kind,
 		Hash:        oldB.Hash,
 		Scope:       oldB.Scope,
-		Workers:     *workers,
-		Timeout:     *timeout,
-		ChangedOnly: *changedSince,
-		Prior:       prior,
-		Reused:      &reused,
-		Progress:    progress(*quiet, stderr),
+		// Objects that are gone are reported as missing, but an empty
+		// baseline has nothing to miss.
+		RequireMatch: len(oldB.Objects) == 0,
+		Workers:      *workers,
+		Timeout:      *timeout,
+		ChangedOnly:  *changedSince,
+		Prior:        prior,
+		Reused:       &reused,
+		Progress:     progress(*quiet, stderr),
 		Warning: func(msg string) {
 			fmt.Fprintln(stderr, "warning: "+msg)
 		},

@@ -241,6 +241,14 @@ Options:
 | `--strict` | false | Fail if an object cannot be checksummed (the CLI's own preflight; unrelated to the server setting `pg_integrity_checksums.strict`) |
 | `--quiet` | false | No progress on stderr |
 
+A `--table` filter that matches no table, or a `--schema` filter that matches
+no schema, is an error (exit code 2): the empty baseline would verify clean
+without checking anything.  An empty database, or an existing schema without
+tables, is captured as an empty baseline, and objects created there later are
+reported as new.  `verify` and `update` apply the same rule to a baseline
+without objects, and `compare` fails when its filters match no table on either
+side.  A malformed glob (`app.[x`) is an error in every command.
+
 `--kind physical` is opt-in.  A physical baseline is tied to one cluster;
 it records `system_identifier` and cannot be used against another cluster.
 Physical baselines contain no sequences.

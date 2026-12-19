@@ -1,0 +1,65 @@
+name: Set up PostgreSQL
+description: >-
+  Installs the pinned PostgreSQL of a major version on a Linux runner, from the
+  cache or built from source (.github/scripts/build-postgres.sh).  Puts its
+  programs on PATH and sets PG_CONFIG, PG_PREFIX and TAP_PERL_DIR.
+
+inputs:
+  version:
+    description: PostgreSQL major version
+    required: true
+  variant:
+    description: plain, cassert, asan or valgrind
+    default: plain
+
+runs:
+  using: composite
+  steps:
+    # The build scripts are part of the key: a change of them, or of the
+    # pinned release, rebuilds.  Jobs with the same version and variant share
+    # one entry, so the path must not depend on the workflow.
+    - name: Resolve the build
+      id: build
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        VARIANT: ${{ inputs.variant }}
+        SCRIPTS: ${{ hashFiles('.github/scripts/build-postgres.sh', '.github/scripts/pg-cflags.sh') }}
+      run: |
+        ref="$(bash .github/scripts/pg-source-ref.sh "$VERSION")"
+        {
+          echo "prefix=$HOME/postgres/$VERSION-$VARIANT"
+          echo "key=postgres-$VERSION-$VARIANT-$ImageOS-$RUNNER_ARCH-$ref-${SCRIPTS:0:16}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore the build
+      id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.build.outputs.prefix }}
+        key: ${{ steps.build.outputs.key }}
+
+    - name: Build PostgreSQL
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        VARIANT: ${{ inputs.variant }}
+        PREFIX: ${{ steps.build.outputs.prefix }}
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y build-essential bison flex libipc-run-perl
+        bash .github/scripts/build-postgres.sh "$VERSION" "$VARIANT" "$PREFIX"
+
+    - name: Set the environment
+      shell: bash
+      env:
+        PREFIX: ${{ steps.build.outputs.prefix }}
+      run: |
+        {
+          echo "PG_PREFIX=$PREFIX"
+          echo "PG_CONFIG=$PREFIX/bin/pg_config"
+          echo "TAP_PERL_DIR=$PREFIX/tap-perl"
+        } >> "$GITHUB_ENV"
+        echo "$PREFIX/bin" >> "$GITHUB_PATH"
+        "$PREFIX/bin/pg_config" --version

@@ -31,6 +31,18 @@ Unreleased
       replacing it with a file, and keep the permissions of the file they
       replace; they reset them to 0644.
     - Fix: a baseline file with data after the JSON document is invalid.
+    - Fix: verify --allow-version-mismatch reported schema_changed for every
+      table with a NOT NULL column when the baseline came from PostgreSQL 17
+      or earlier and the server is 18 or later, which stores NOT NULL as
+      constraints.  schema_hash leaves those rows out (schema_hash_version
+      4).  Schema changes are not compared against baselines of earlier CLI
+      versions, with a warning; data changes are.  Refresh them with
+      update --yes.
+    - Fix: baseline_id no longer depends on the statistics counters, so two
+      captures of the same data have the same ID.  The IDs of new baselines
+      differ from those of earlier CLI versions.
+    - Fix: compare_sequences of the mcp command reports an unlogged sequence
+      on a standby as having no checksum instead of a scan error.
 
 0.8.1   2026-12-16
 

@@ -1010,7 +1010,7 @@ func schemaHash(ctx context.Context, tx *sql.Tx, c Candidate) (string, error) {
 			"LEFT JOIN pg_collation coll ON coll.oid = a.attcollation " +
 			"), '') || '|' || " +
 			"COALESCE((SELECT string_agg(pg_get_constraintdef(con.oid, true), ' | ' ORDER BY con.conname) " +
-			"FROM pg_constraint con WHERE con.conrelid = c.oid), '')" +
+			"FROM pg_constraint con WHERE con.conrelid = c.oid AND con.contype <> 'n'), '')" +
 			" FROM pg_class c WHERE c.oid = $1"
 		if err := tx.QueryRowContext(ctx, query, c.OID).Scan(&spec); err != nil {
 			return "", err

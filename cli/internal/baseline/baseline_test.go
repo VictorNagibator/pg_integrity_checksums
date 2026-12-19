@@ -488,3 +488,21 @@ func TestLoadRejectsTrailingData(t *testing.T) {
 		t.Fatal("trailing data accepted")
 	}
 }
+
+// The counters move without a data change (a rollback, an insert and its
+// delete), so they are not part of the identity.
+func TestComputeIDIgnoresStats(t *testing.T) {
+	mk := func(inserted int64) *Baseline {
+		return New("0.1.0", KindLogical, "2.9.0", 160009, "app", testScope(), []Object{{
+			Kind: ObjectTable, Schema: "public", Name: "t", Status: StatusOK, Checksum: "1",
+			Stats: &TableStats{Relfilenode: 5, Inserted: inserted},
+		}})
+	}
+	a, b := mk(1), mk(2)
+	if a.BaselineID != b.BaselineID {
+		t.Fatal("the statistics counters change baseline_id")
+	}
+	if a.Objects[0].Stats == nil {
+		t.Fatal("ComputeID dropped the stats of the baseline")
+	}
+}

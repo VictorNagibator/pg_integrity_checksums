@@ -730,7 +730,9 @@ Rules:
   verify/diff report `schema_changed` separately from a data change.  It is
   computed with `search_path = pg_catalog` and `quote_all_identifiers = off`
   and with constraints ordered by name, so it does not depend on the
-  connection's settings and survives a dump/restore.
+  connection's settings and survives a dump/restore.  NOT NULL is recorded per
+  column and not as a constraint, so the hash is the same before and after
+  PostgreSQL 18, which added constraint rows for it.
 - `schema_hash_version` records how `schema_hash` was computed (absent means
   1, the scheme of earlier CLI versions, which depended on `search_path` and on constraint
   creation order).  Hashes of different versions are not compared: verify and
@@ -744,7 +746,7 @@ Rules:
   `schema_hash` differ; `--fail-on changed` counts it as a change.
 - `baseline_id` is `sha256:` plus the SHA-256 of the canonical JSON encoding
   of `kind`, `hash` (when present), `extension_version`, `postgres_version`,
-  `database` and the sorted object list.
+  `database` and the sorted object list without `stats`.
 - Physical baselines additionally contain `system_identifier` (string) and
   `database_oid` (number).
 - Unknown fields are rejected only by schema validation tooling; the CLI

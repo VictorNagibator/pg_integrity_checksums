@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -59,8 +60,10 @@ const (
 	// settings and constraints ordered by name. Hashes of different versions
 	// are not comparable. Version 3 numbers columns by position among live
 	// columns instead of attnum, which a dump/restore changes for tables
-	// that had dropped columns.
-	SchemaHashVersion = 3
+	// that had dropped columns. Version 4 leaves out NOT NULL constraints:
+	// PostgreSQL 18 stores them in pg_constraint and earlier releases do not,
+	// and the column list of the hash has them already.
+	SchemaHashVersion = 4
 )
 
 // checksumRE keeps checksums as strings in JSON (bigint values are not safe
@@ -255,8 +258,13 @@ func NewWithHash(toolVersion, kind, hash, extensionVersion string, postgresVersi
 
 // ComputeID hashes the semantic content of a baseline, not its formatting or
 // creation timestamp. Two captures of the same database state therefore get the
-// same ID even if their files were written at different times.
+// same ID even if their files were written at different times. The statistics
+// counters are left out: they also count rolled back and reverted changes.
 func ComputeID(b *Baseline) string {
+	objects := slices.Clone(b.Objects)
+	for i := range objects {
+		objects[i].Stats = nil
+	}
 	payload := struct {
 		Kind             string   `json:"kind"`
 		Hash             string   `json:"hash,omitempty"`
@@ -270,7 +278,7 @@ func ComputeID(b *Baseline) string {
 		ExtensionVersion: b.ExtensionVersion,
 		PostgresVersion:  b.PostgresVersion,
 		Database:         b.Database,
-		Objects:          b.Objects,
+		Objects:          objects,
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {

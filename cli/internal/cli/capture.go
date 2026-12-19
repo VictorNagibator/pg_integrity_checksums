@@ -154,7 +154,9 @@ func runCapture(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		Workers:     *workers,
 		Timeout:     *timeout,
 		Strict:      *strict,
-		Progress:    progress(*quiet, stderr),
+		// An empty baseline of a misspelled scope would always verify clean.
+		RequireMatch: true,
+		Progress:     progress(*quiet, stderr),
 		// Sequences are captured by default; only an explicit request
 		// fails on an extension that cannot checksum them.
 		SequencesOptional: !set["no-sequences"] && profile.IncludeSequences == nil,

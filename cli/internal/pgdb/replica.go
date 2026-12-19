@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/baseline"
@@ -218,14 +219,18 @@ func (s *Side) Sequences(ctx context.Context, scope baseline.Scope) ([]Candidate
 // its last value, which is unknown (not valid) when the sequence was never
 // used or the role may not read it.
 func (s *Side) SequenceState(ctx context.Context, oid int64) (checksum string, lastValue sql.NullInt64, err error) {
+	var sum sql.NullString
 	err = s.tx.QueryRowContext(ctx,
 		"SELECT pg_catalog.encode("+quoteIdent(s.extSchema)+".pg_sequence_logical_checksum($1::oid::regclass, $2), 'hex'), "+
 			"(SELECT q.last_value FROM pg_catalog.pg_sequences q "+
 			" JOIN pg_catalog.pg_class c ON c.relname = q.sequencename "+
 			" JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = q.schemaname "+
 			" WHERE c.oid = $1::oid)",
-		oid, compareHash).Scan(&checksum, &lastValue)
-	return checksum, lastValue, err
+		oid, compareHash).Scan(&sum, &lastValue)
+	if err == nil && !sum.Valid {
+		err = errors.New("the sequence has no checksum (an unlogged sequence has no state on a standby)")
+	}
+	return sum.String, lastValue, err
 }
 
 // CurrentWALLSN returns pg_current_wal_lsn() of a primary.

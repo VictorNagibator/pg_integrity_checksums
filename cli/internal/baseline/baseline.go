@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -59,8 +60,10 @@ const (
 	// settings and constraints ordered by name. Hashes of different versions
 	// are not comparable. Version 3 numbers columns by position among live
 	// columns instead of attnum, which a dump/restore changes for tables
-	// that had dropped columns.
-	SchemaHashVersion = 3
+	// that had dropped columns. Version 4 leaves out NOT NULL constraints:
+	// PostgreSQL 18 stores them in pg_constraint and earlier releases do not,
+	// and the column list of the hash has them already.
+	SchemaHashVersion = 4
 )
 
 // checksumRE keeps checksums as strings in JSON (bigint values are not safe
@@ -255,8 +258,13 @@ func NewWithHash(toolVersion, kind, hash, extensionVersion string, postgresVersi
 
 // ComputeID hashes the semantic content of a baseline, not its formatting or
 // creation timestamp. Two captures of the same database state therefore get the
-// same ID even if their files were written at different times.
+// same ID even if their files were written at different times. The statistics
+// counters are left out: they also count rolled back and reverted changes.
 func ComputeID(b *Baseline) string {
+	objects := slices.Clone(b.Objects)
+	for i := range objects {
+		objects[i].Stats = nil
+	}
 	payload := struct {
 		Kind             string   `json:"kind"`
 		Hash             string   `json:"hash,omitempty"`
@@ -270,7 +278,7 @@ func ComputeID(b *Baseline) string {
 		ExtensionVersion: b.ExtensionVersion,
 		PostgresVersion:  b.PostgresVersion,
 		Database:         b.Database,
-		Objects:          b.Objects,
+		Objects:          objects,
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -398,6 +406,9 @@ func Load(path string) (*Baseline, error) {
 	if err := dec.Decode(&b); err != nil {
 		return nil, fmt.Errorf("parse baseline: %w", err)
 	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("parse baseline: unexpected data after the JSON document")
+	}
 	b.Scope = normalizeScope(b.Scope)
 	if err := b.Validate(); err != nil {
 		return nil, err
@@ -423,6 +434,19 @@ func Save(path string, b *Baseline, stdout io.Writer) error {
 		return err
 	}
 
+	// Replace the file a symbolic link points to, not the link, and keep the
+	// permissions of an existing file.
+	compress := strings.HasSuffix(path, ".gz")
+	mode := os.FileMode(0o644)
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		mode = info.Mode().Perm()
+	}
+
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".pgics-baseline-*")
 	if err != nil {
@@ -430,11 +454,11 @@ func Save(path string, b *Baseline, stdout io.Writer) error {
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o644); err != nil {
+	if err := tmp.Chmod(mode); err != nil {
 		tmp.Close()
 		return err
 	}
-	if strings.HasSuffix(path, ".gz") {
+	if compress {
 		gz := gzip.NewWriter(tmp)
 		if _, err := gz.Write(data); err != nil {
 			gz.Close()

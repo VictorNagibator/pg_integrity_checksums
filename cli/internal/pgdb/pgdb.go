@@ -33,14 +33,18 @@ const (
 // Options controls one snapshot. ToolVersion is copied into the baseline;
 // Workers and Timeout map to the extension GUC and statement_timeout.
 type Options struct {
-	ToolVersion string
-	Kind        string
-	Hash        string
-	Scope       baseline.Scope
-	Workers     int
-	Timeout     time.Duration
-	Strict      bool
-	Progress    func(string)
+	// RequireMatch fails a snapshot without objects when the include filters
+	// of the scope match nothing (a misspelled --schema, say); see
+	// checkScopeMatches.
+	RequireMatch bool
+	ToolVersion  string
+	Kind         string
+	Hash         string
+	Scope        baseline.Scope
+	Workers      int
+	Timeout      time.Duration
+	Strict       bool
+	Progress     func(string)
 	// Warning, when set, receives non-fatal notices about the capture.
 	Warning func(string)
 
@@ -236,6 +240,12 @@ func Snapshot(ctx context.Context, db *sql.DB, opts Options) (*baseline.Baseline
 		return nil, err
 	}
 
+	if opts.RequireMatch && len(candidates) == 0 {
+		if err := checkScopeMatches(ctx, tx, opts.Scope); err != nil {
+			return nil, err
+		}
+	}
+
 	if opts.ChangedOnly && opts.Kind != baseline.KindLogical {
 		return nil, errors.New("--changed-since is supported only for logical checksums")
 	}
@@ -282,6 +292,38 @@ func Snapshot(ctx context.Context, db *sql.DB, opts Options) (*baseline.Baseline
 		return nil, fmt.Errorf("commit snapshot: %w", err)
 	}
 	return b, nil
+}
+
+// checkScopeMatches explains an empty result. An empty database, or an
+// existing schema without tables, is a valid scope: objects that appear there
+// later are reported as new. A --table filter that matches no table, or a
+// --schema filter that matches no schema, is most likely misspelled, and the
+// empty baseline would verify clean forever without checking anything.
+func checkScopeMatches(ctx context.Context, q Querier, scope baseline.Scope) error {
+	if len(scope.Tables) > 0 {
+		return fmt.Errorf("no object matches the scope (table: %s)", strings.Join(scope.Tables, ", "))
+	}
+	if len(scope.Schemas) == 0 {
+		return nil
+	}
+	rows, err := q.QueryContext(ctx, "SELECT nspname FROM pg_catalog.pg_namespace")
+	if err != nil {
+		return fmt.Errorf("read schemas: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		if matchesSchema(scope.Schemas, name) && (scope.IncludeSystem || !isSystemSchema(name)) {
+			return rows.Err()
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return fmt.Errorf("no schema matches the scope (schema: %s)", strings.Join(scope.Schemas, ", "))
 }
 
 // setSessionLimits applies opts.Timeout and opts.Workers to the snapshot
@@ -523,6 +565,9 @@ func ReadInfo(ctx context.Context, db *sql.DB) (Info, error) {
 // through the partitioned parent, so including both would count the same data
 // twice.
 func Discover(ctx context.Context, q Querier, scope baseline.Scope) ([]Candidate, error) {
+	if err := ValidateScope(scope); err != nil {
+		return nil, err
+	}
 	query := "SELECT c.oid::bigint, n.nspname, c.relname, c.relkind, " +
 		"COALESCE(tn.nspname, ''), COALESCE(tc.relname, '') " +
 		"FROM pg_class c " +
@@ -581,6 +626,9 @@ type Inspection struct {
 // Inspect discovers objects in scope and checks SELECT privilege and RLS
 // without computing any checksums. It is intentionally cheap.
 func Inspect(ctx context.Context, q Querier, scope baseline.Scope) ([]Inspection, error) {
+	if err := ValidateScope(scope); err != nil {
+		return nil, err
+	}
 	query := "SELECT c.oid::bigint, n.nspname, c.relname, c.relkind, " +
 		"COALESCE(tn.nspname, ''), COALESCE(tc.relname, ''), " +
 		"CASE WHEN c.relkind IN ('i', 'I') THEN has_table_privilege(ix.indrelid, 'SELECT') " +
@@ -734,6 +782,34 @@ func isAlwaysExcludedSchema(s string) bool {
 	return s == "pg_toast" ||
 		strings.HasPrefix(s, "pg_temp_") ||
 		strings.HasPrefix(s, "pg_toast_temp_")
+}
+
+// ValidatePatterns rejects malformed glob patterns. path.Match reports them
+// only as an error of every comparison, which the filters below cannot return:
+// a malformed --exclude-table would silently exclude nothing.
+func ValidatePatterns(option string, patterns []string) error {
+	for _, pattern := range patterns {
+		if _, err := path.Match(pattern, ""); err != nil {
+			return fmt.Errorf("%s: malformed pattern %q", option, pattern)
+		}
+	}
+	return nil
+}
+
+// ValidateScope applies ValidatePatterns to every filter of a scope.
+func ValidateScope(scope baseline.Scope) error {
+	for _, f := range []struct {
+		option   string
+		patterns []string
+	}{
+		{"schema", scope.Schemas}, {"exclude-schema", scope.ExcludeSchemas},
+		{"table", scope.Tables}, {"exclude-table", scope.ExcludeTables},
+	} {
+		if err := ValidatePatterns(f.option, f.patterns); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // matchesSchema applies shell-style glob patterns such as app_*.
@@ -934,7 +1010,7 @@ func schemaHash(ctx context.Context, tx *sql.Tx, c Candidate) (string, error) {
 			"LEFT JOIN pg_collation coll ON coll.oid = a.attcollation " +
 			"), '') || '|' || " +
 			"COALESCE((SELECT string_agg(pg_get_constraintdef(con.oid, true), ' | ' ORDER BY con.conname) " +
-			"FROM pg_constraint con WHERE con.conrelid = c.oid), '')" +
+			"FROM pg_constraint con WHERE con.conrelid = c.oid AND con.contype <> 'n'), '')" +
 			" FROM pg_class c WHERE c.oid = $1"
 		if err := tx.QueryRowContext(ctx, query, c.OID).Scan(&spec); err != nil {
 			return "", err

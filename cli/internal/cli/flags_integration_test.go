@@ -527,3 +527,47 @@ func withRuntimeParams(t *testing.T, dsn string, params ...string) string {
 	}
 	return dsn + " " + strings.Join(params, " ")
 }
+
+// TestIntegrationSchemaHashNotNull: PostgreSQL 18 has a pg_constraint row for
+// a NOT NULL column and earlier releases do not, so the row (here its name)
+// must not be part of schema_hash, or every table changes on an upgrade.
+// Dropping NOT NULL is still a schema change.
+func TestIntegrationSchemaHashNotNull(t *testing.T) {
+	db, schema := setupCLITestSchema(t)
+	var version int
+	if err := db.QueryRow("SELECT current_setting('server_version_num')::int").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(stmt string) {
+		t.Helper()
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	hash := func(name string) string {
+		t.Helper()
+		path := filepath.Join(dir, name+".json")
+		capturePath(t, schema, path)
+		for _, o := range loadBaselineForTest(t, path).Objects {
+			if o.Kind == baseline.ObjectTable && o.Name == "nn" {
+				return o.SchemaHash
+			}
+		}
+		t.Fatal("table nn was not captured")
+		return ""
+	}
+	exec("CREATE TABLE " + schema + ".nn (a int NOT NULL)")
+	before := hash("before")
+	if version >= 180000 {
+		exec("ALTER TABLE " + schema + ".nn DROP CONSTRAINT nn_a_not_null")
+		exec("ALTER TABLE " + schema + ".nn ADD CONSTRAINT other_name NOT NULL a NO INHERIT")
+		if hash("renamed") != before {
+			t.Error("the NOT NULL constraint row is part of schema_hash")
+		}
+	}
+	exec("ALTER TABLE " + schema + ".nn ALTER a DROP NOT NULL")
+	if hash("nullable") == before {
+		t.Error("dropping NOT NULL does not change schema_hash")
+	}
+}

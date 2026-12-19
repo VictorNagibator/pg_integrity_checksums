@@ -96,21 +96,29 @@ func runMCP(ctx context.Context, args []string, stderr io.Writer) int {
 		return commandError(stderr, errors.New("--max-rows must be >= 1; --workers, --timeout and --connect-timeout must be >= 0"))
 	}
 
+	scope := baseline.Scope{
+		Schemas:        schemas,
+		ExcludeSchemas: excludeSchemas,
+		Tables:         tables,
+		ExcludeTables:  excludeTables,
+		IncludeSystem:  *includeSystem,
+	}
+	if err := pgdb.ValidateScope(scope); err != nil {
+		return commandError(stderr, err)
+	}
+	if err := pgdb.ValidatePatterns("show-keys", showKeys); err != nil {
+		return commandError(stderr, err)
+	}
+
 	srv, state := mcpserver.New(mcpserver.Config{
 		SourceDSN: *sourceDSN,
 		TargetDSN: *targetDSN,
 		Connect:   pgdb.ConnectOptions{Timeout: *connectTimeout, ApplicationName: *applicationName},
 		Side:      pgdb.SideOptions{Workers: *workers, Timeout: *timeout},
-		Scope: baseline.Scope{
-			Schemas:        schemas,
-			ExcludeSchemas: excludeSchemas,
-			Tables:         tables,
-			ExcludeTables:  excludeTables,
-			IncludeSystem:  *includeSystem,
-		},
-		ShowKeys: showKeys,
-		MaxRows:  *maxRows,
-		Version:  Version,
+		Scope:     scope,
+		ShowKeys:  showKeys,
+		MaxRows:   *maxRows,
+		Version:   Version,
 	})
 	defer state.Close()
 	fmt.Fprintln(stderr, "pg_integrity_checksums mcp: serving MCP on stdin/stdout")

@@ -1,5 +1,49 @@
 Revision history for pg_integrity_checksums CLI
 
+Unreleased
+
+    - Fix: a malformed glob in a filter (--exclude-table 'app.[secret') is
+      an error.  It used to match nothing, silently: an excluded table was
+      captured, and an included one left out.  config validate checks the
+      patterns of the profiles too.
+    - Fix: capture fails when --table matches no table or --schema matches no
+      schema.  It wrote an empty baseline and exited with 0, and verify then
+      passed forever without checking anything.  verify and update refuse
+      such a baseline, and compare fails when its filters match no table.
+      An empty database, or an existing schema without tables, still
+      captures an empty baseline.
+    - Fix: an unknown key in the config file is an error.  A misspelled key
+      was ignored, also by config validate.
+    - Fix: config show selects the profile named by PGICS_PROFILE, as the
+      other commands do.
+    - Security: config show masks passwords it used to print: the password
+      and sslpassword parameters of a URL, the rest of a quoted password
+      after its first space, and a URL that cannot be parsed.  init writes
+      the config file with mode 0600 when --dsn is a connection string
+      rather than env:NAME.
+    - Fix: a text report that cannot be written (a full disk, say) is an
+      error with exit code 2, as it was for json and junit.  verify, diff,
+      compare, show and doctor exited as if the report were complete.
+      compare opens --output before it compares, not after.
+    - Fix: --output refuses a link to the baseline.  Only the same path was
+      refused, so a report written through a link overwrote the baseline.
+    - Fix: update and capture write through a symbolic link instead of
+      replacing it with a file, and keep the permissions of the file they
+      replace; they reset them to 0644.
+    - Fix: a baseline file with data after the JSON document is invalid.
+    - Fix: verify --allow-version-mismatch reported schema_changed for every
+      table with a NOT NULL column when the baseline came from PostgreSQL 17
+      or earlier and the server is 18 or later, which stores NOT NULL as
+      constraints.  schema_hash leaves those rows out (schema_hash_version
+      4).  Schema changes are not compared against baselines of earlier CLI
+      versions, with a warning; data changes are.  Refresh them with
+      update --yes.
+    - Fix: baseline_id no longer depends on the statistics counters, so two
+      captures of the same data have the same ID.  The IDs of new baselines
+      differ from those of earlier CLI versions.
+    - Fix: compare_sequences of the mcp command reports an unlogged sequence
+      on a standby as having no checksum instead of a scan error.
+
 0.8.1   2026-12-16
 
     - Security: the release binaries are built with Go 1.27.5, set by a

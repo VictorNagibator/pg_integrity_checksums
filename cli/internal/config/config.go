@@ -2,7 +2,10 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,7 +90,11 @@ func Load(path string) (*File, string, error) {
 		return nil, path, fmt.Errorf("read config %s: %w", path, err)
 	}
 	var f File
-	if err := yaml.Unmarshal(data, &f); err != nil {
+	// A misspelled key must not be ignored: the profile would
+	// silently check something else than it says.
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
 		return nil, path, fmt.Errorf("parse config %s: %w", path, err)
 	}
 	if len(f.Profiles) == 0 {

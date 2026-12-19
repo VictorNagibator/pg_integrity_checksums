@@ -238,6 +238,9 @@ func (s *Server) compareTables(ctx context.Context, req *mcp.CallToolRequest, in
 	if err != nil {
 		return nil, compareTablesOut{}, err
 	}
+	if err := pgdb.ValidatePatterns("tables", in.Tables); err != nil {
+		return nil, compareTablesOut{}, err
+	}
 	s.call.Lock()
 	defer s.call.Unlock()
 	ss, err := s.begin(ctx)

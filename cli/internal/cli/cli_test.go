@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -239,5 +240,46 @@ func TestOutputWriterKeepsReportUntilFirstWrite(t *testing.T) {
 	closeW()
 	if got, _ := os.ReadFile(old); string(got) != "new" {
 		t.Fatalf("written run must replace the report, got %q", got)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+// A text report that cannot be written is an error, like a JSON one.
+func TestTextReportWriteError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.json")
+	writeBaseline(t, path, nil)
+	for _, args := range [][]string{
+		{"diff", path, path},
+		{"diff", "--format", "json", path, path},
+		{"show", path},
+	} {
+		var errOut strings.Builder
+		if code := Run(context.Background(), args, failingWriter{}, &errOut); code != 2 || !strings.Contains(errOut.String(), "no space left") {
+			t.Errorf("%v: code=%d err=%s", args, code, errOut.String())
+		}
+	}
+}
+
+// --output through a link must not overwrite the baseline it points to.
+func TestOutputDoesNotOverwriteLinkedInput(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.json")
+	writeBaseline(t, path, nil)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(path, link); err != nil {
+		t.Skipf("cannot create a symbolic link: %v", err)
+	}
+	if code, _, errOut := runCLI("diff", "--output", link, path, path); code != 2 || !strings.Contains(errOut, "must not overwrite") {
+		t.Fatalf("code=%d err=%s", code, errOut)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Fatal("the baseline was overwritten")
 	}
 }

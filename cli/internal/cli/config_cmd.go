@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 
+	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/baseline"
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/config"
+	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/pgdb"
 )
 
 // runConfig dispatches the config subcommands.
@@ -94,6 +97,9 @@ func runConfigShow(args []string, stdout, stderr io.Writer) int {
 	}
 	name := *profileName
 	if name == "" {
+		name = strings.TrimSpace(os.Getenv("PGICS_PROFILE"))
+	}
+	if name == "" {
 		name = f.Default
 	}
 	if name == "" && len(f.Profiles) == 1 {
@@ -159,6 +165,15 @@ func validateProfileRuntime(name string, p config.Profile) error {
 			return fmt.Errorf("profile %q: environment variable %s is empty", name, strings.TrimPrefix(dsn.value, "env:"))
 		}
 	}
+	if err := pgdb.ValidateScope(baseline.Scope{
+		Schemas: p.Schemas, ExcludeSchemas: p.ExcludeSchemas,
+		Tables: p.Tables, ExcludeTables: p.ExcludeTables,
+	}); err != nil {
+		return fmt.Errorf("profile %q: %w", name, err)
+	}
+	if err := pgdb.ValidatePatterns("show_keys", p.ShowKeys); err != nil {
+		return fmt.Errorf("profile %q: %w", name, err)
+	}
 	if p.Timeout != "" {
 		if _, err := profileDuration(p.Timeout); err != nil {
 			return fmt.Errorf("profile %q: %w", name, err)
@@ -187,6 +202,14 @@ func validateProfileRuntime(name string, p config.Profile) error {
 	return nil
 }
 
+// secretParam matches the connection parameters that hold a secret
+// (password, sslpassword).
+var secretParam = regexp.MustCompile(`(?i)^(ssl)?password$`)
+
+// secretKeyword matches such a parameter of a key/value connection string, with
+// its value: quoted, with backslash escapes, or up to the next space.
+var secretKeyword = regexp.MustCompile(`(?i)(password\s*=\s*)('(?:[^'\\]|\\.)*'?|(?:\\.|[^\s\\])+)`)
+
 // maskDSN removes passwords from URL and key/value DSNs before printing a
 // profile. env:NAME references are returned as-is and never resolved.
 func maskDSN(value string) string {
@@ -196,18 +219,27 @@ func maskDSN(value string) string {
 	if strings.HasPrefix(value, "env:") {
 		return value
 	}
-	if strings.Contains(value, "://") {
-		if u, err := url.Parse(value); err == nil && u.User != nil {
-			user := u.User.Username()
-			if _, hasPassword := u.User.Password(); hasPassword {
-				u.User = url.UserPassword(user, "***")
-				return strings.ReplaceAll(strings.ReplaceAll(u.String(), "%2A%2A%2A", "***"), "%2a%2a%2a", "***")
-			}
-			return u.String()
+	if !strings.Contains(value, "://") {
+		return secretKeyword.ReplaceAllString(value, "${1}***")
+	}
+	u, err := url.Parse(value)
+	if err != nil {
+		// The password cannot be told apart from the rest, so show nothing.
+		return "*** (not a valid URL)"
+	}
+	if _, hasPassword := u.User.Password(); hasPassword {
+		u.User = url.UserPassword(u.User.Username(), "***")
+	}
+	// Split by hand: url.ParseQuery drops malformed pairs and reorders keys.
+	params := strings.Split(u.RawQuery, "&")
+	for i, param := range params {
+		key, _, _ := strings.Cut(param, "=")
+		if name, err := url.QueryUnescape(key); err != nil || secretParam.MatchString(name) {
+			params[i] = key + "=***"
 		}
 	}
-	re := regexp.MustCompile(`(?i)(password\s*=\s*)\S+`)
-	return re.ReplaceAllString(value, "${1}***")
+	u.RawQuery = strings.Join(params, "&")
+	return strings.ReplaceAll(u.String(), "%2A%2A%2A", "***")
 }
 
 // valueOrDash renders empty profile fields compactly in config show.

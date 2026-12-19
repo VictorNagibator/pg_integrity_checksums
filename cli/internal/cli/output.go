@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +18,15 @@ func encodeJSON(w io.Writer, value any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(value)
+}
+
+// writeText writes a report that render prints, in one write, and returns its
+// error: a report cut short by a full disk must not look like a clean run.
+func writeText(w io.Writer, render func(io.Writer)) error {
+	var buf bytes.Buffer
+	render(&buf)
+	_, err := w.Write(buf.Bytes())
+	return err
 }
 
 // writeChangesText prints one line per difference. Long checksums are kept

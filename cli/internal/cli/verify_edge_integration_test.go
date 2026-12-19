@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,8 +172,8 @@ func TestIntegrationVerifyEmptyDatabase(t *testing.T) {
 
 // TestIntegrationVerifyNoUserTables: views, functions and types have no
 // checksum, so a database whose schemas hold only those captures an empty
-// baseline, like an empty database.  So does a --schema filter that matches
-// no schema: capture does not warn, and the baseline verifies clean.
+// baseline, like an empty database.  A filter that matches no schema or no
+// table is an error instead: its baseline would verify clean forever.
 func TestIntegrationVerifyNoUserTables(t *testing.T) {
 	dsn, db := newEmptyDatabase(t)
 	ctx := context.Background()
@@ -191,14 +192,46 @@ func TestIntegrationVerifyNoUserTables(t *testing.T) {
 
 	whole := captureBaseline(t, dsn)
 	scoped := captureBaseline(t, dsn, "--schema", "app")
-	nomatch := captureBaseline(t, dsn, "--schema", "no_such_schema")
-	for name, path := range map[string]string{"whole": whole, "--schema app": scoped, "no match": nomatch} {
+	for name, path := range map[string]string{"whole": whole, "--schema app": scoped} {
 		if n := objectCount(t, path); n != 0 {
 			t.Fatalf("%s: captured %d objects", name, n)
 		}
 		if code, summary, _ := verifyJSON(t, dsn, path); code != 0 || summary != (baseline.Summary{}) {
 			t.Fatalf("%s: code=%d summary=%+v", name, code, summary)
 		}
+	}
+
+	out := filepath.Join(t.TempDir(), "nomatch.json")
+	for _, filter := range [][]string{
+		{"--schema", "no_such_schema"},
+		{"--schema", "pg_catalog"}, // needs --include-system
+		{"--table", "app.no_such_table"},
+	} {
+		args := append([]string{"capture", "--db", dsn, "--output", out, "--quiet"}, filter...)
+		if code, _, errOut := runCLI(args...); code != 2 || !strings.Contains(errOut, "matches the scope") {
+			t.Fatalf("capture %v: code=%d err=%s", filter, code, errOut)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Fatalf("capture %v wrote a baseline", filter)
+		}
+	}
+	if code, _, errOut := runCLI("compare", "--source", dsn, "--target", dsn, "--schema", "no_such_schema", "--quiet"); code != 2 ||
+		!strings.Contains(errOut, "matches the scope") {
+		t.Fatalf("compare: code=%d err=%s", code, errOut)
+	}
+
+	// Earlier releases wrote such a baseline; verify refuses it.
+	old, err := baseline.Load(scoped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Scope.Schemas = []string{"no_such_schema"}
+	if err := baseline.Save(out, old, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI("verify", "--db", dsn, "--baseline", out, "--quiet"); code != 2 ||
+		!strings.Contains(errOut, "no schema matches the scope") {
+		t.Fatalf("verify: code=%d err=%s", code, errOut)
 	}
 
 	// The system catalogs, left out above, are captured with
@@ -226,8 +259,5 @@ func TestIntegrationVerifyNoUserTables(t *testing.T) {
 	code, summary, _ = verifyJSON(t, dsn, whole)
 	if code != 1 || summary.New != 2 {
 		t.Fatalf("whole: code=%d summary=%+v", code, summary)
-	}
-	if code, summary, _ := verifyJSON(t, dsn, nomatch); code != 0 || summary.Total() != 0 {
-		t.Fatalf("no match: code=%d summary=%+v", code, summary)
 	}
 }

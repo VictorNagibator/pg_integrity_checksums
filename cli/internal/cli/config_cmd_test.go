@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -148,5 +149,86 @@ func TestConfigSourceTarget(t *testing.T) {
 	t.Setenv("PGICS_TEST_CFG_SOURCE", "")
 	if code, _, errOut := runCLI("config", "validate", "--config", path); code != 2 || !strings.Contains(errOut, "PGICS_TEST_CFG_SOURCE is empty") {
 		t.Fatalf("empty source: code=%d err=%q", code, errOut)
+	}
+}
+
+func TestConfigRejectsUnknownKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.yaml")
+	for _, body := range []string{
+		"profiles:\n  a:\n    no_such_key: [app.secret]\n",
+		"no_such_default: a\nprofiles:\n  a: {}\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, _, errOut := runCLI("config", "validate", "--config", path); code != 2 || !strings.Contains(errOut, "not found in type") {
+			t.Errorf("%q: code=%d err=%s", body, code, errOut)
+		}
+	}
+}
+
+func TestConfigShowUsesProfileEnvironment(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.yaml")
+	body := "default: a\nprofiles:\n  a: {baseline: a.json}\n  b: {baseline: b.json}\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGICS_PROFILE", "b")
+	if code, out, errOut := runCLI("config", "show", "--config", path); code != 0 || !strings.Contains(out, "profile: b\n") {
+		t.Fatalf("code=%d out=%s err=%s", code, out, errOut)
+	}
+	if _, out, _ := runCLI("config", "show", "--config", path, "--profile", "a"); !strings.Contains(out, "profile: a\n") {
+		t.Fatalf("--profile does not override PGICS_PROFILE: %s", out)
+	}
+}
+
+func TestMaskDSN(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                                      "-",
+		"env:DB":                                "env:DB",
+		"host=h password=s3cret user=u":         "host=h password=*** user=u",
+		"host=h password='my s3cret' user=u":    "host=h password=*** user=u",
+		`host=h password='a\' s3cret' user=u`:   "host=h password=*** user=u",
+		`host=h password=a\ s3cret user=u`:      "host=h password=*** user=u",
+		"host=h sslpassword = s3cret":           "host=h sslpassword = ***",
+		"postgresql://u:s3cret@h/db?x=1":        "postgresql://u:***@h/db?x=1",
+		"postgresql://u@h/db?password=s3cret":   "postgresql://u@h/db?password=***",
+		"postgresql://h/db?a=1&sslpassword=s3c": "postgresql://h/db?a=1&sslpassword=***",
+		"postgresql://h/db?pass%77ord=s3cret":   "postgresql://h/db?pass%77ord=***",
+		"postgresql://u@h/db":                   "postgresql://u@h/db",
+		"postgresql://u:s3cret%zz@h/db":         "*** (not a valid URL)",
+	} {
+		if got := maskDSN(in); got != want {
+			t.Errorf("maskDSN(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestInitProtectsPassword(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no file modes on Windows")
+	}
+	path := filepath.Join(t.TempDir(), "c.yaml")
+	mode := func() os.FileMode {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Mode().Perm()
+	}
+	if code, _, errOut := runCLI("init", "--output", path, "--quiet"); code != 0 {
+		t.Fatal(errOut)
+	}
+	if mode()&0o400 == 0 {
+		t.Fatalf("mode %o", mode())
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI("init", "--output", path, "--quiet", "--force", "--dsn", "postgresql://u:pw@h/db"); code != 0 {
+		t.Fatal(errOut)
+	}
+	if mode() != 0o600 {
+		t.Fatalf("a config with a password has mode %o", mode())
 	}
 }

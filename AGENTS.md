@@ -18,6 +18,7 @@ make installcheck REGRESS=types          # one regression test
 make installcheck enable_tap_tests=yes PROVE=prove                          # + TAP tests (IPC::Run)
 make installcheck enable_tap_tests=yes PROVE=prove PROVE_TESTS=test/t/008_strict.pl  # one TAP test
 scripts/dev.sh [--tap] [test ...]        # same on a throwaway server and install copy: no sudo, no running server; tests are names or test/t/*.pl
+scripts/dev.sh --pg 12 [test ...]        # with the build in .tools/pg12; also 19-cassert (assertions), and for golden.sh
 ./run_tests.sh                           # clean, build, install (via sudo), start server if needed, test
 python3 .github/scripts/check_release_metadata.py   # version files agree
 scripts/golden.sh [BASE]                 # every checksum value, working tree vs BASE (default: merge base with main); needs no server
@@ -27,6 +28,7 @@ bench/run_bench.sh                       # benchmark; diff output between builds
 - The Makefile forces PGXS header dependency tracking (`override autodepend = yes`, files in `.deps/`), so editing `checksum_internal.h` rebuilds its dependents. Run `make clean` when switching `PG_CONFIG` (stale objects against other headers have crashed parallel workers).
 - A regression test is a pair `test/sql/<name>.sql` + `test/expected/<name>.out`; `REGRESS` picks up every file in `test/sql` (alphabetical order, so tests must not depend on each other). Only update `test/expected/*.out` after reviewing `regression.diffs`; they must match byte for byte.
 - When switching between two PG installs, use `pg_ctl stop` + `pg_ctl start` from the other install; `pg_ctl restart` reuses the old binary from `postmaster.opts`.
+- After a change in `src/` or `sql/`, run `scripts/dev.sh --pg 12-cassert --tap` and `scripts/dev.sh --pg 19-cassert --tap`: the oldest and the newest version, with assertions. A missing build is reported with the command that makes it.
 - `scripts/dev.sh` covers a system install that isn't writable; TAP needs `TAP_PERL_DIR` when the install was built without `--enable-tap-tests` (`docs/testing.md`).
 
 CLI (`cd cli`):
@@ -71,4 +73,5 @@ CLI (`cli/internal/`): `cli` (command dispatch, flags, output/JUnit; stdout is d
 - Keep commits small and focused: one logical change per commit (e.g. a refactor, a behavior change with its test, a docs update, a version bump are separate commits). Don't bundle unrelated changes into one large commit; if a change grows, split it into a sequence of commits that each build and pass tests.
 - Every behavior change gets a regression test. Don't commit `*.o`, `*.so` or test output.
 - CI on PRs and `main` pushes runs PG 12, 16 and 19 (macOS and FreeBSD arm64: 19 only); the full 12–19 matrix runs nightly and on manual dispatch. **CI Gate** is the single required check.
+- `.claude/settings.json` is shared: Claude Code runs `.claude/hooks/pre-push.py` before `git push` (lint, and golden values when `src/` or `third_party/` changed) and asks before pushing tags, releasing or merging. Personal settings go into `.claude/settings.local.json`.
 - Follow PR template (`.github/pull_request_template.md`) when creating PR

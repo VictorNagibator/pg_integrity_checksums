@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/golden.sh - compare checksum values with another revision
 #
-#   scripts/golden.sh [--allow-changes] [BASE]
+#   scripts/golden.sh [--allow-changes] [--pg BUILD] [BASE]
 #
 # Builds BASE (a git revision; default: the merge base with origin/main) and
 # the working tree, computes every checksum of test/golden/setup.sql with both,
@@ -11,7 +11,8 @@
 # Exit status: 0 when no value changed, 1 when some did (0 with
 # --allow-changes), 2 when the comparison could not be made.
 #
-# Environment: PG_CONFIG, JOBS and KEEP as for scripts/dev.sh.
+# --pg and the environment variables PG_CONFIG, JOBS and KEEP are those of
+# scripts/dev.sh.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,8 +25,15 @@ usage() {
 
 allow=no
 base=
-for arg in "$@"; do
+while [ "$#" -gt 0 ]; do
+    arg="$1"
+    shift
     case "$arg" in
+        --pg)
+            [ "$#" -gt 0 ] || { echo "error: --pg needs a version" >&2; exit 2; }
+            PG_CONFIG="$(local_pg_config "$1")" || exit 2
+            shift
+            ;;
         --allow-changes) allow=yes ;;
         -h | --help) usage; exit 0 ;;
         -*) usage >&2; exit 2 ;;

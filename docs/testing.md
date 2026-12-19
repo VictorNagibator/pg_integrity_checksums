@@ -28,13 +28,24 @@ scripts/dev.sh test/t/008_strict.pl         # one TAP test
 scripts/dev.sh --tap                        # every regression and TAP test
 scripts/dev.sh --psql                       # psql with the extension installed
 PG_CONFIG=/path/to/pg_config scripts/dev.sh # another PostgreSQL
+scripts/dev.sh --pg 12 types                # the build in .tools/pg12
+scripts/dev.sh --pg 19-cassert --tap        # the one in .tools/pg19-cassert
+```
+
+`--pg` (also of `scripts/golden.sh`) uses the builds in `.tools/`, which git
+ignores; a worktree uses those of the main checkout.  Make them with the script
+CI uses; the variants are `plain`, `cassert`, `asan` and `valgrind`:
+
+```bash
+bash .github/scripts/build-postgres.sh 12 plain "$PWD/.tools/pg12"
+bash .github/scripts/build-postgres.sh 19 cassert "$PWD/.tools/pg19-cassert"
 ```
 
 It needs an install whose files are all under one prefix, as a build from
 source has; the Debian and Ubuntu packages are split over several directories.
 TAP tests need the Perl modules that `--enable-tap-tests` installs; for an
 install without them, set `TAP_PERL_DIR` to `src/test/perl` of the matching
-PostgreSQL source.
+PostgreSQL source.  The builds of `build-postgres.sh` include them.
 
 See [Continuous integration](#continuous-integration) for where these suites
 run automatically.

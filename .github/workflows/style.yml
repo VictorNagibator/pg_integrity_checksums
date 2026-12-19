@@ -26,17 +26,7 @@ jobs:
         with:
           persist-credentials: false
       - name: No tabs or trailing whitespace in src/
-        run: |
-          status=0
-          if grep -nP '\t' src/*.c src/*.h; then
-            echo "::error::indent C sources with 4 spaces, not tabs"
-            status=1
-          fi
-          if grep -nP '[ \t]+$' src/*.c src/*.h; then
-            echo "::error::remove trailing whitespace from C sources"
-            status=1
-          fi
-          exit "$status"
+        run: scripts/lint.sh whitespace
 
   typos:
     name: Spell check

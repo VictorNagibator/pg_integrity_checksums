@@ -9,10 +9,12 @@ on:
     branches: [ main ]
     paths:
       - "cli/**"
+      - "scripts/lint.sh"
       - ".github/workflows/cli.yml"
   pull_request:
     paths:
       - "cli/**"
+      - "scripts/lint.sh"
       - ".github/workflows/cli.yml"
   schedule:
     - cron: '23 4 * * 1'
@@ -66,9 +68,6 @@ jobs:
     name: gofmt, staticcheck and govulncheck
     runs-on: ubuntu-26.04
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: cli
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -76,15 +75,10 @@ jobs:
           go-version-file: cli/go.mod
           cache-dependency-path: cli/go.sum
       - name: gofmt
-        run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "$unformatted" ]; then
-            echo "::error::run gofmt -w on: $unformatted"
-            exit 1
-          fi
+        run: scripts/lint.sh gofmt
       - name: staticcheck
-        run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
+        run: scripts/lint.sh staticcheck
       # Fails when the toolchain in go.mod or a dependency has a vulnerability
       # that the CLI's code can reach: bump the toolchain line or the module.
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+        run: scripts/lint.sh govulncheck

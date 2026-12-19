@@ -15,6 +15,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    name: Release gate
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/release-gate.yml
+    with:
+      required: cli.yml cli-integration.yml
+
   build:
     name: Build CLI
     runs-on: ubuntu-26.04
@@ -69,7 +78,7 @@ jobs:
     name: Sign and publish CLI
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    needs: build
+    needs: [ gate, build ]
     permissions:
       contents: write
       id-token: write

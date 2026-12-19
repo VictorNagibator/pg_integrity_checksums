@@ -23,12 +23,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  gate:
+    name: Release gate
+    # A manual run from a branch publishes only a branch-named image.
+    if: github.ref_type == 'tag'
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/release-gate.yml
+    with:
+      required: ci.yml quality.yml
+
   build:
     name: Build PostgreSQL ${{ matrix.pg }} image
     permissions:
       contents: read
       packages: write
-    if: github.event_name != 'pull_request'
+    needs: gate
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' &&
+      (github.ref_type != 'tag' || needs.gate.result == 'success')
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:

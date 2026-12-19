@@ -155,8 +155,8 @@ func TestConfigSourceTarget(t *testing.T) {
 func TestConfigRejectsUnknownKeys(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "c.yaml")
 	for _, body := range []string{
-		"profiles:\n  a:\n    exclude_tabel: [app.secret]\n",
-		"defualt: a\nprofiles:\n  a: {}\n",
+		"profiles:\n  a:\n    no_such_key: [app.secret]\n",
+		"no_such_default: a\nprofiles:\n  a: {}\n",
 	} {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)

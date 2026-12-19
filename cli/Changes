@@ -13,7 +13,7 @@ Unreleased
       An empty database, or an existing schema without tables, still
       captures an empty baseline.
     - Fix: an unknown key in the config file is an error.  A misspelled key
-      (exclude_tabel) was ignored, also by config validate.
+      was ignored, also by config validate.
     - Fix: config show selects the profile named by PGICS_PROFILE, as the
       other commands do.
     - Security: config show masks passwords it used to print: the password

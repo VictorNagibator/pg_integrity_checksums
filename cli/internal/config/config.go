@@ -90,7 +90,7 @@ func Load(path string) (*File, string, error) {
 		return nil, path, fmt.Errorf("read config %s: %w", path, err)
 	}
 	var f File
-	// A misspelled key (exclude_tabel) must not be ignored: the profile would
+	// A misspelled key must not be ignored: the profile would
 	// silently check something else than it says.
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)

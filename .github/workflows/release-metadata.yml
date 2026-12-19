@@ -27,8 +27,10 @@ on:
 permissions:
   contents: read
 
+# Only a newer push to the same pull request cancels a run: every commit of
+# main gets a complete result.
 concurrency:
-  group: release-metadata-${{ github.ref }}
+  group: release-metadata-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -38,5 +40,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check release metadata
         run: python3 .github/scripts/check_release_metadata.py

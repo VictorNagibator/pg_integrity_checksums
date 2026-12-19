@@ -11,6 +11,7 @@ on:
       - "META.json"
       - "sql/**"
       - "test/**"
+      - "!test/golden/**"
       - "run_tests.sh"
       - "docker/**"
       - ".github/workflows/quality.yml"
@@ -24,6 +25,7 @@ on:
       - "META.json"
       - "sql/**"
       - "test/**"
+      - "!test/golden/**"
       - "run_tests.sh"
       - "docker/**"
       - ".github/workflows/quality.yml"
@@ -36,8 +38,10 @@ on:
 permissions:
   contents: read
 
+# Only a newer push to the same pull request cancels a run: every commit of
+# main gets a complete result.
 concurrency:
-  group: quality-${{ github.ref }}
+  group: quality-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -53,6 +57,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install build dependencies
         run: |
@@ -166,6 +172,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install build dependencies
         run: |
@@ -286,6 +294,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install build dependencies
         run: |

@@ -34,8 +34,10 @@ on:
 permissions:
   contents: read
 
+# Only a newer push to the same pull request cancels a run: every commit of
+# main gets a complete result.
 concurrency:
-  group: analysis-${{ github.ref }}
+  group: analysis-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:

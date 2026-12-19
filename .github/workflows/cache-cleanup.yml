@@ -1,0 +1,36 @@
+# Deletes the caches of a pull request when it is closed.  No other branch can
+# read them, but they count towards the repository's 10 GB, and GitHub evicts
+# the caches of main to make room.
+name: Cache Cleanup
+
+on:
+  pull_request:
+    types: [ closed ]
+
+permissions: {}
+
+jobs:
+  delete:
+    name: Delete caches of the pull request
+    # The token of a pull request from a fork cannot delete caches; those
+    # expire after 7 days without use.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: refs/pull/${{ github.event.pull_request.number }}/merge
+        run: |
+          ids="$(gh api --paginate "repos/$REPO/actions/caches?ref=$REF&per_page=100" \
+            --jq '.actions_caches[].id')"
+          for id in $ids; do
+            # Another run may have evicted it already.
+            gh api --method DELETE "repos/$REPO/actions/caches/$id" ||
+              echo "::warning::cache $id was not deleted"
+          done
+          echo "Caches of $REF: $(wc -w <<<"$ids")"

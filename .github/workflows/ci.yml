@@ -11,6 +11,7 @@ on:
       - "META.json"
       - "sql/**"
       - "test/**"
+      - "!test/golden/**"
       - "run_tests.sh"
       - "docker/**"
       - ".github/workflows/ci.yml"
@@ -24,6 +25,7 @@ on:
       - "META.json"
       - "sql/**"
       - "test/**"
+      - "!test/golden/**"
       - "run_tests.sh"
       - "docker/**"
       - ".github/workflows/ci.yml"
@@ -36,8 +38,10 @@ on:
 permissions:
   contents: read
 
+# Only a newer push to the same pull request cancels a run: every commit of
+# main gets a complete result.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -63,6 +67,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install build dependencies
         run: |
@@ -169,14 +175,16 @@ jobs:
       matrix:
         arch: [x86_64, aarch64]
         pg: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('[12,13,14,15,16,17,18,19]') || fromJSON('[12,16,19]') }}
-        # aarch64 runs under QEMU (20-30 minutes a job) and Linux arm64
-        # already tests aarch64 natively, so pull requests and pushes to
-        # main keep only PostgreSQL 19 there; nightly runs test every version.
-        exclude: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[]' || '[{"arch":"aarch64","pg":12},{"arch":"aarch64","pg":16}]') }}
+        # aarch64 runs under QEMU (15-30 minutes a job, three times the rest
+        # of a pull request).  Linux arm64 tests aarch64 natively and the
+        # x86_64 jobs test FreeBSD, so only nightly and manual runs have it.
+        exclude: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[]' || '[{"arch":"aarch64"}]') }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Resolve PostgreSQL source checksum
         id: pg-src
@@ -300,6 +308,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Perl, bison and flex
         run: |
@@ -419,6 +429,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup MSYS2 with MinGW-w64 toolchain and both Perl runtimes
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2

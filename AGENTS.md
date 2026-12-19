@@ -11,13 +11,14 @@ This file provides guidance to AI coding agents when working with code in this r
 Extension (all `make` targets accept `PG_CONFIG=/path/to/pg_config`):
 
 ```bash
+make lint                                # quick CI checks: style, spelling, release metadata, workflows, Go; run before pushing
 make && make install                     # build + install (PGXS)
 make installcheck                        # all regression tests (needs a running server; PGHOST/PGPORT/PGUSER)
 make installcheck REGRESS=types          # one regression test
 make installcheck enable_tap_tests=yes PROVE=prove                          # + TAP tests (IPC::Run)
 make installcheck enable_tap_tests=yes PROVE=prove PROVE_TESTS=test/t/008_strict.pl  # one TAP test
 ./run_tests.sh                           # clean, build, install (via sudo), start server if needed, test
-make lint                                # quick CI checks: style, spelling, release metadata, workflows, Go; run before pushing
+python3 .github/scripts/check_release_metadata.py   # version files agree
 bench/run_bench.sh                       # benchmark; diff output between builds: `result` column must be identical
 ```
 

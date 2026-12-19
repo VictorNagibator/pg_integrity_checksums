@@ -16,6 +16,11 @@ Unreleased
       (exclude_tabel) was ignored, also by config validate.
     - Fix: config show selects the profile named by PGICS_PROFILE, as the
       other commands do.
+    - Security: config show masks passwords it used to print: the password
+      and sslpassword parameters of a URL, the rest of a quoted password
+      after its first space, and a URL that cannot be parsed.  init writes
+      the config file with mode 0600 when --dsn is a connection string
+      rather than env:NAME.
 
 0.8.1   2026-12-16
 

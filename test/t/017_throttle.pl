@@ -95,6 +95,20 @@ my (undef, $small_seconds) = cold(
 cmp_ok($small_seconds, '>=', 0.8 * 200 * 8192 / (1024 * 1024),
     'verification of many small relations: the limit holds');
 
+# The same with a statement for each relation, as the CLI does it.  A block
+# takes 8 ms at this rate, which is too short to sleep for.
+$node->restart;
+my $statements_out = $node->safe_psql('postgres', q{
+    SET pg_integrity_checksums.max_read_rate = '1MB';
+    SELECT count(*) > 0 FROM pg_proc;
+    SELECT clock_timestamp() AS started \gset
+    SELECT format('SELECT pg_table_logical_checksum(%L) IS NULL', oid::regclass)
+    FROM pg_class WHERE relname LIKE 'small%' \gexec
+    SELECT extract(epoch FROM clock_timestamp() - :'started');
+});
+cmp_ok((split /\n/, $statements_out)[-1], '>=', 0.8 * 200 * 8192 / (1024 * 1024),
+    'a statement for each small relation: the limit holds');
+
 # A sleeping scan can be cancelled, and leaves no debt to the next one: at
 # 8 kB per second it has read about a minute ahead.
 my $toast_read = q{SELECT coalesce(toast_blks_read, 0)

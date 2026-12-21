@@ -80,20 +80,29 @@ checksum_throttle_leave(void)
  * checksum_throttle_begin - do not count what was read before this scan
  *
  * The debt is kept between the scans of one statement: a database of many
- * small tables must not go unlimited.
+ * small tables must not go unlimited.  The next statement takes over what was
+ * too short to sleep for, less the time since then, as a client may use one
+ * statement for each table; it does not pay for a cancelled scan.
  */
 void
 checksum_throttle_begin(void)
 {
     TimestampTz statement = GetCurrentStatementStartTimestamp();
+    instr_time  now;
 
+    INSTR_TIME_SET_CURRENT(now);
     if (statement != throttle_statement)
     {
+        instr_time  elapsed = now;
+
+        INSTR_TIME_SUBTRACT(elapsed, throttle_time);
         throttle_statement = statement;
-        throttle_debt_us = 0;
+        throttle_debt_us = Min(throttle_debt_us, THROTTLE_MIN_SLEEP_US);
+        throttle_debt_us -= INSTR_TIME_GET_MILLISEC(elapsed) * 1000.0;
+        throttle_debt_us = Max(throttle_debt_us, 0);
     }
     throttle_blocks = throttle_blocks_read();
-    INSTR_TIME_SET_CURRENT(throttle_time);
+    throttle_time = now;
 }
 
 /* throttle_update - bring the debt up to date */

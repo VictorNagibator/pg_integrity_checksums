@@ -8,7 +8,7 @@ CLI.  Older releases are not patched; upgrade instead (see
 
 | Component | Supported | Not supported |
 | --- | --- | --- |
-| Extension `pg_integrity_checksums` | 2.9.x | 2.8 and older |
+| Extension `pg_integrity_checksums` | 2.10.x | 2.9 and older |
 | CLI `pg_integrity_checksums` | 0.8.x | 0.7 and older |
 
 The extension supports PostgreSQL 12 to 19, the versions tested in CI.
@@ -44,7 +44,8 @@ sensitive values with synthetic ones.
 Security-relevant issues include:
 
 - crashes or memory corruption caused by malformed or corrupted relation data;
-- bypassing the superuser requirement of database-level functions;
+- running a database-level function without `EXECUTE` on it, which is revoked
+  from `PUBLIC`;
 - bypassing `SELECT` privilege checks or row-level security restrictions;
 - arbitrary file access or privilege escalation;
 - the CLI leaking connection strings or passwords (in reports, baselines or

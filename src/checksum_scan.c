@@ -369,6 +369,9 @@ scan_visible_tuples(Relation rel, ChecksumBlockSource *src,
                 visitor(rel, page, blkno, visible[i].offnum, &tuple, arg);
 
                 CHECK_FOR_INTERRUPTS();
+
+                /* The TOAST values of one page can be many megabytes. */
+                checksum_throttle_wait(0);
             }
 
             ReleaseBuffer(buffer);

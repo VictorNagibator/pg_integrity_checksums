@@ -14,7 +14,7 @@
 /* GUC, in kB per second; 0 means no limit. */
 extern int  pg_integrity_checksums_max_read_rate;
 
-/* Called when a scan starts and before each of its blocks. */
+/* Called when a scan starts, and between its blocks and rows. */
 extern void checksum_throttle_begin(void);
 extern void checksum_throttle_wait(uint32 unbuffered);
 

@@ -132,7 +132,8 @@ ALTER ROLE monitor SET pg_integrity_checksums.max_read_rate = '50MB';
 - Blocks found in shared buffers do not count, so a scan of cached data is not
   slowed down.  Blocks in the operating system's cache do count: PostgreSQL
   cannot tell them from blocks on disk.
-- It limits an average: reads come in bursts of up to a few hundred kB.
+- It limits an average: reads come in bursts of up to a few hundred kB, or of
+  the TOAST values of one row if those are larger.
 - A slower scan keeps its snapshot longer, and `VACUUM` cannot remove rows that
   died after the snapshot was taken.  With a limit of 50 MB per second, 1 TB
   takes about six hours.  To avoid that on a busy primary, scan a standby or

@@ -96,8 +96,11 @@ cmp_ok($small_seconds, '>=', 0.8 * 200 * 8192 / (1024 * 1024),
     'verification of many small relations: the limit holds');
 
 # A sleeping scan can be cancelled, and leaves no debt to the next one: at
-# 8 kB per second it has read minutes ahead.
+# 8 kB per second it has read about a minute ahead.
+my $toast_read = q{SELECT coalesce(toast_blks_read, 0)
+    FROM pg_statio_user_tables WHERE relname = 'toasted'};
 $node->restart;
+my $read_before = $node->safe_psql('postgres', $toast_read);
 my $start = time;
 my ($ret, $stdout, $stderr) = $node->psql('postgres', q{
     SET pg_integrity_checksums.max_read_rate = '8kB';
@@ -111,6 +114,13 @@ like($stderr, qr/canceling statement due to statement timeout/,
     'a sleeping scan can be cancelled');
 is($stdout, 't', 'the next scan runs');
 cmp_ok(time - $start, '<', 30, 'and does not wait for the cancelled one');
+
+# All 8 rows of the table are on one page, with about 62 TOAST blocks each.
+# The scan sleeps after the first row, not after the page.
+$node->poll_query_until('postgres', "SELECT ($toast_read) > $read_before")
+  or die 'timed out waiting for the statistics';
+cmp_ok($node->safe_psql('postgres', $toast_read) - $read_before, '<', 200,
+    'the scan sleeps between the rows of a page');
 
 # In a database scan one participant reads the only large table.  When the
 # others have run out of work it gets the whole rate, not a quarter of it.

@@ -334,6 +334,13 @@ ONLY_IN_TARGET public.audit_tmp
 tables=2 equal=0 different=1 only_in_source=0 only_in_target=1 schema_differs=0 errors=0 missing_rows=1 extra_rows=1 changed_rows=1
 ```
 
+A logical replica of a database that is being written to:
+
+```bash
+pg_integrity_checksums compare --source "$PRIMARY_URL" --target "$REPLICA_URL" \
+  --preflight --wait-catchup 60s --recheck 5s
+```
+
 - Tables (ordinary, partitioned and materialized views; partitions through
   their parent) are matched by `schema.table`; `--schema`, `--exclude-schema`,
   `--table`, `--exclude-table` and `--include-system` select them as in
@@ -345,7 +352,6 @@ tables=2 equal=0 different=1 only_in_source=0 only_in_target=1 schema_differs=0 
 - `--profile` takes `source`, `target`, the scope (`schema`,
   `exclude_schema`, `table`, `exclude_table`, `include_system`), `workers`,
   `timeout`, `connect_timeout`, `application_name`, `show_ok` and `format`
-  (`text` or `json`; another value, such as verify's `junit`, is ignored)
   from the profile, as the [`mcp`](#mcp) command does.  Flags override it.
 - A table whose columns (names and types, in order) differ is reported as
   `schema_differs` and not compared.  An error in one table (missing
@@ -359,16 +365,42 @@ tables=2 equal=0 different=1 only_in_source=0 only_in_target=1 schema_differs=0 
   the differing buckets of a table hold at most `--max-rows` rows (default
   10000); otherwise only the bucket counts are reported.
 - Each side is read in one repeatable-read, read-only transaction, but the
-  two snapshots are taken independently: compare databases that are not
-  being written to, or expect rows in flight to show up.
+  two snapshots are taken independently: on databases that are being written
+  to, rows in flight show up as differences unless `--recheck` is given.
+- `--recheck 5s` waits five seconds, then compares the differing rows again in
+  new snapshots.  Rows that are equal or on neither side now were in flight:
+  they are dropped from the report and counted in `resolved_rows`, and a table
+  with no other difference is reported as equal.  The row counts stay those
+  of the first snapshot.  Only listed rows can be rechecked, so a table over
+  `--max-rows` stays different, and rows that change after the first snapshot
+  are not looked for.  A row that is changed all the time can still differ.
+- `--wait-catchup 60s` is for a logical replica as target: before the
+  comparison (and again before a recheck) it takes `pg_current_wal_lsn()` on
+  source, which must be the primary, and waits until the slots of target's
+  subscriptions have confirmed it.  When they do not in time, the command
+  fails with exit code `2`: before the comparison it compares nothing, before
+  a recheck it still writes the report of the first comparison.  When target
+  also subscribes to another publisher, name the slots of this source with
+  `--slot` (repeatable), or the wait fails on a slot that source does not have.
+- `--preflight` first checks what makes equal data compare as different, as
+  the [`check_prerequisites`](#mcp) tool does: extension versions, server
+  encodings, disabled subscriptions, tables whose initial copy is not done,
+  publications with a row filter, a column list or without some operations.
+  An error fails the command with exit code `2`; warnings go to stderr.  What
+  concerns only tables outside the scope is a warning.
+- `--sequences` also compares the sequences of the scope by
+  `pg_sequence_logical_checksum` (extension 2.9.0 or later on both sides).
+  Logical replication does not copy sequences, so on a subscriber they differ
+  unless synchronized.  `--recheck` does not read them again.
 - Checksums use FNV-1a 64-bit.  `--workers` sets
   `pg_integrity_checksums.workers` on both servers, which parallelizes the
   bucket scans.  `--timeout`, `--connect-timeout` and `--application-name`
   apply to both connections.
 
-`--format` accepts `text` or `json`; `--show-ok` lists equal tables in the
-text report.  Exit code is `1` when anything differs (including tables only
-on one side, schema differences and per-table errors) unless `--no-fail` is
+`--format` accepts `text`, `json` or `junit` (one test case per table and
+compared sequence); `--show-ok` lists equal tables in the text report.  Exit
+code is `1` when anything differs (including tables only on one side, schema
+differences, sequences and per-table errors) unless `--no-fail` is
 given, `0` when the databases match and `2` for operational errors.
 
 ### `mcp`
@@ -411,7 +443,7 @@ The tools:
 | `compare_tables` | Compares every table of the scope (optionally narrowed by `tables` patterns) and reports its status, row counts and number of differing buckets.  Equal tables are only counted unless `include_equal` is set; `limit` caps the list. |
 | `diff_table` | Lists the missing, extra and changed rows of one table (`schema` and `name`), with their `key_hash`, a page at a time (`limit`, `cursor`).  `key` and `buckets` are as `--key` and `--buckets` of `compare`. |
 | `recheck_rows` | Compares the rows of up to 1000 `key_hash` values again, in new snapshots: `equal` or `absent` when the difference is gone, `missing`, `extra` or `changed` when it is still there. |
-| `check_prerequisites` | Checks what makes equal data compare as different: extension versions, server encodings and, when target is a logical replication subscriber, disabled subscriptions, tables whose initial copy is not done, and publications on source with a row filter, a column list or without some operations.  Each finding has a severity (`error`, `warning`, `info`); `ok` is true when there is no error.  A catalog it cannot read is reported as a warning. |
+| `check_prerequisites` | Checks what makes equal data compare as different: extension versions, server encodings and, when target is a logical replication subscriber, disabled subscriptions, tables whose initial copy is not done, and publications on source with a row filter, a column list or without some operations.  Each finding has a severity (`error`, `warning`, `info`); `ok` is true when there is no error.  What concerns only tables outside the scope is a warning, and so is a catalog it cannot read. |
 | `wait_for_catchup` | Takes `pg_current_wal_lsn()` on source (the primary) and waits until the slots of target's subscriptions (or `slots`) have confirmed it, up to `timeout_seconds` (default 60, at most 600).  Returns `caught_up` false with a hint when they do not. |
 | `compare_sequences` | Compares the sequences of the scope by `pg_sequence_logical_checksum` (extension 2.9.0 or later), with their last values.  Logical replication does not copy sequences, so on a subscriber they differ unless synchronized. |
 
@@ -539,7 +571,7 @@ Two databases, for example a primary and its logical replica:
 | `baseline` | | `verify` (required): path to the JSON baseline |
 | `dsn` | `DATABASE_URL` from the environment | `verify`: connection string |
 | `source`, `target` | | `compare` (required): connection strings |
-| `format` | `json` | Report format: `text`, `json` or, for `verify`, `junit` |
+| `format` | `json` | Report format: `text`, `json` or `junit` |
 | `fail_on` | `any` | What fails the step.  `verify`: `changed`, `schema-changed`, `new`, `missing`, `any` or `none`; `compare`: `any` or `none` |
 | `changed_since` | `false` | `verify`: `true` passes `--changed-since` |
 | `output` | (stdout) | Write the report to this file |

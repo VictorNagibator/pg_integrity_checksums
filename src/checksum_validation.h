@@ -57,6 +57,8 @@ extern void pg_integrity_checksums_check_heap_tuple(Relation rel,
                                                     OffsetNumber offnum,
                                                     HeapTupleHeader tuple,
                                                     Size len);
+extern void pg_integrity_checksums_check_tuple_values(Relation rel,
+                                                      HeapTuple tuple);
 /*
  * Infomask bits that are hints, set lazily by readers and not tuple state.
  * Physical checksums mask them out.

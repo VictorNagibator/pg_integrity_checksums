@@ -359,6 +359,9 @@ scan_visible_tuples(Relation rel, ChecksumBlockSource *src,
                 tuple.t_tableOid = RelationGetRelid(rel);
                 ItemPointerSet(&tuple.t_self, blkno, visible[i].offnum);
 
+                /* These visitors read the values. */
+                pg_integrity_checksums_check_tuple_values(rel, &tuple);
+
                 visitor(rel, page, blkno, visible[i].offnum, &tuple, arg);
 
                 CHECK_FOR_INTERRUPTS();

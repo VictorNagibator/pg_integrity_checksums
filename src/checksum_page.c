@@ -508,6 +508,7 @@ pg_cell_checksum_common(Oid reloid, ItemPointer tid, int32 attnum_arg,
      * under a buffer content lock.  The pin keeps the tuple in place.
      */
     LockBuffer(buffer, BUFFER_LOCK_UNLOCK);
+    pg_integrity_checksums_check_tuple_values(rel, &heapTuple);
 
 #if PG_VERSION_NUM >= 180000
     if (attr->attgenerated == ATTRIBUTE_GENERATED_VIRTUAL)

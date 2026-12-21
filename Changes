@@ -14,6 +14,11 @@ Unreleased
       table or index between its workers.  It gave every relation to one
       worker, so a database that is mostly one large table gained little.
       Checksum values do not change.
+    - Fix: a logical checksum of a damaged tuple could crash the server.  A
+      wrong value length, column count or flag in a tuple sent it out of the
+      page; it is now an error ("corrupt tuple data in relation ...") that
+      names the block and offset, like a damaged page or tuple header.  Found
+      by fuzzing.
     - Fix: table, row, bucket, block and index checksums of a temporary table
       of another session fail with "cannot access temporary tables of other
       sessions", as reading the table does.  On PostgreSQL 17 and later they

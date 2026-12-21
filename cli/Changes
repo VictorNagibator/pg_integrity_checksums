@@ -16,6 +16,10 @@ Unreleased
       Prometheus metrics for the textfile collector of node_exporter.
     - Feature: compare --format junit.  A profile with format: junit now
       applies to compare, which ignored it and wrote text.
+    - Feature: the GitHub action runs compare too (command: compare), takes
+      more arguments (args) and, pinned to a release tag, downloads that
+      release's binary and checks its signature.  It built the CLI with Go
+      on every run.
     - Fix: a malformed glob in a filter (--exclude-table 'app.[secret') is
       an error.  It used to match nothing, silently: an excluded table was
       captured, and an included one left out.  config validate checks the

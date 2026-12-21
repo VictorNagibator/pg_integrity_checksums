@@ -125,6 +125,20 @@ jobs:
           format: json
           fail_on: any
 
+      # Downloads a published release and checks its signature.  Not verify:
+      # an older CLI does not read a baseline of this one.
+      - name: Run composite action with a release binary to compare
+        if: matrix.pg == 16
+        uses: ./cli
+        with:
+          version: 0.8.1
+          command: compare
+          source: host=127.0.0.1 port=5433 user=postgres dbname=cli_test sslmode=disable
+          target: host=127.0.0.1 port=5433 user=postgres dbname=cli_test sslmode=disable
+          args: |
+            --table
+            public.action_smoke
+
       - name: Show server log on failure
         if: failure()
         run: |

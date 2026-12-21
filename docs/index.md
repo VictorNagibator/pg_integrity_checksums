@@ -73,6 +73,7 @@ or 64-bit.
 | Use baselines in CI | [CLI reference](cli.md) |
 | Understand performance and correctness limits | [Operations](operations.md) |
 | Check a logical replica against its publisher | [Verifying a logical replica](logical-replica.md) |
+| Check a database after `pg_upgrade` or a dump and restore | [Verifying a major upgrade or a migration](migration.md) |
 | Debug an error | [Troubleshooting](troubleshooting.md) |
 | Understand the internals | [Architecture](architecture.md) |
 
@@ -94,6 +95,7 @@ or 64-bit.
 - [CLI](cli.md)
 - [Operations](operations.md)
 - [Verifying a logical replica](logical-replica.md)
+- [Verifying a major upgrade or a migration](migration.md)
 - [Troubleshooting](troubleshooting.md)
 - [Architecture](architecture.md)
 - [Benchmarks](benchmarks.md)

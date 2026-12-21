@@ -540,9 +540,9 @@ docker run --rm -e DATABASE_URL -v "$PWD:/work" -w /work pgics-cli verify --base
 
 ### GitHub Action
 
-The composite action in `cli/action.yml` builds the CLI from the referenced
-tag and runs `verify`.  The job needs a reachable database with the extension
-(for example a service container) and Go is set up by the action itself:
+The composite action in `cli/action.yml` runs `verify`, or `compare` on two
+databases.  The job needs a reachable database with the extension (for example
+a service container):
 
 ```yaml
 - uses: VictorNagibator/pg_integrity_checksums/cli@cli-v0.8.1
@@ -554,18 +554,43 @@ tag and runs `verify`.  The job needs a reachable database with the extension
     output: pgics-report.xml
 ```
 
+Two databases, for example a primary and its logical replica:
+
+```yaml
+- uses: VictorNagibator/pg_integrity_checksums/cli@main
+  with:
+    command: compare
+    source: ${{ secrets.PRIMARY_URL }}
+    target: ${{ secrets.REPLICA_URL }}
+    args: |
+      --schema
+      public
+```
+
 | Input | Default | Meaning |
 |---|---|---|
-| `baseline` | (required) | Path to the JSON baseline |
-| `dsn` | `DATABASE_URL` from the environment | Connection string |
+| `command` | `verify` | `verify` or `compare` |
+| `baseline` | | `verify` (required): path to the JSON baseline |
+| `dsn` | `DATABASE_URL` from the environment | `verify`: connection string |
+| `source`, `target` | | `compare` (required): connection strings |
 | `format` | `json` | Report format: `text`, `json` or `junit` |
-| `fail_on` | `any` | What fails the step: `changed`, `schema-changed`, `new`, `missing`, `any` or `none` |
-| `changed_since` | `false` | `true` passes `--changed-since` |
+| `fail_on` | `any` | What fails the step.  `verify`: `changed`, `schema-changed`, `new`, `missing`, `any` or `none`; `compare`: `any` or `none` |
+| `changed_since` | `false` | `verify`: `true` passes `--changed-since` |
 | `output` | (stdout) | Write the report to this file |
 | `quiet` | `true` | Suppress progress output |
+| `args` | | More arguments of the command, one per line |
+| `version` | see below | CLI release to use, such as `0.8.1`, or `source` |
 
-The step fails with the CLI's [exit code](#exit-codes).  Pin the action to a
-release tag; `main` may contain unreleased changes.
+The step fails with the CLI's [exit code](#exit-codes).
+
+The inputs `command`, `source`, `target`, `args` and `version` are in releases
+after 0.8.1.  Pinned to such a release tag, the action downloads the binary of
+that release and checks its Sigstore signature and checksum.  Otherwise
+(another ref, a fork, a runner without a release binary) it builds the CLI from
+its own source, which takes longer and needs access to the Go module proxy.
+`version` overrides the choice; with the action pinned to a commit it avoids
+the build.  Pin the action to a release tag or a commit; `main` may contain
+unreleased changes.
 
 ### Example: verify a restored backup
 

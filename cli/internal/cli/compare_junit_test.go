@@ -22,3 +22,9 @@ func TestCompareJUnitResolvedRows(t *testing.T) {
 		t.Fatalf("junit: %s", s)
 	}
 }
+
+func TestCompareSlotNeedsWait(t *testing.T) {
+	if code, _, errOut := runCLI("compare", "--source", "a", "--target", "b", "--slot", "s"); code != 2 || !strings.Contains(errOut, "--slot needs --wait-catchup") {
+		t.Fatalf("code=%d err=%s", code, errOut)
+	}
+}

@@ -263,6 +263,22 @@ func TestIntegrationCompareLogicalReplica(t *testing.T) {
 		}
 	}
 
+	// A subscription to another publisher: its slot is not on source.
+	wait := []string{"compare", "--source", srcDSN, "--target", tgtDSN, "--schema", name, "--wait-catchup", "60s"}
+	execAll(t, tgt, name, "CREATE SUBSCRIPTION $S_x CONNECTION 'dbname=none' PUBLICATION none WITH (connect = false, slot_name = '$S_x')")
+	dropOther := func() {
+		tgt.ExecContext(ctx, "ALTER SUBSCRIPTION "+name+"_x SET (slot_name = NONE)")
+		tgt.ExecContext(ctx, "DROP SUBSCRIPTION IF EXISTS "+name+"_x")
+	}
+	t.Cleanup(dropOther)
+	if code, _, errOut := runCLI(wait...); code != 2 || !strings.Contains(errOut, "no replication slot "+name+"_x") {
+		t.Fatalf("other publisher: code=%d err=%s", code, errOut)
+	}
+	if code, out, errOut := runCLI(append(wait, "--slot", name)...); code != 0 {
+		t.Fatalf("--slot: code=%d out=%s err=%s", code, out, errOut)
+	}
+	dropOther()
+
 	// The replica stops before the recheck: exit code 2, with the report of
 	// the first comparison.
 	execAll(t, tgt, name, "UPDATE $S.t SET v = 'corrupt' WHERE id = 7")

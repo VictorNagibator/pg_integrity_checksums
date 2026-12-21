@@ -379,7 +379,9 @@ pg_integrity_checksums compare --source "$PRIMARY_URL" --target "$REPLICA_URL" \
   source, which must be the primary, and waits until the slots of target's
   subscriptions have confirmed it.  When they do not in time, the command
   fails with exit code `2`: before the comparison it compares nothing, before
-  a recheck it still writes the report of the first comparison.
+  a recheck it still writes the report of the first comparison.  When target
+  also subscribes to another publisher, name the slots of this source with
+  `--slot` (repeatable), or the wait fails on a slot that source does not have.
 - `--preflight` first checks what makes equal data compare as different, as
   the [`check_prerequisites`](#mcp) tool does: extension versions, server
   encodings, disabled subscriptions, tables whose initial copy is not done,

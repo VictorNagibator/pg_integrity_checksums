@@ -2,6 +2,10 @@ Revision history for pg_integrity_checksums (formerly pg_checksums)
 
 Unreleased
 
+    - Performance: a parallel database checksum splits the blocks of a large
+      table or index between its workers.  It gave every relation to one
+      worker, so a database that is mostly one large table gained little.
+      Checksum values do not change.
     - Fix: table, row, bucket, block and index checksums of a temporary table
       of another session fail with "cannot access temporary tables of other
       sessions", as reading the table does.  On PostgreSQL 17 and later they

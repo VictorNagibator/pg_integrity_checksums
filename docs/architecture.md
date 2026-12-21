@@ -176,7 +176,9 @@ fails, the subtransaction is rolled back and the relations are computed one
 by one, which keeps the warnings, strict-mode errors and skipped count of the
 per-relation scan.
 
-A parallel database scan hands out whole relations to workers and keeps the
+A parallel database scan leaves relations that exceed half of an even share
+to the leader, which scans them afterwards with workers of their own
+(`take_leader_items()`).  It hands out the other relations whole and keeps the
 per-relation split: grouping would give one worker a table together with all
 of its indexes, and the work balances better without it.
 

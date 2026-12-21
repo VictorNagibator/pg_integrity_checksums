@@ -100,7 +100,7 @@ throttle_update(int64 unbuffered)
     INSTR_TIME_SUBTRACT(elapsed, throttle_time);
 
     throttle_debt_us += bytes / rate * 1000000.0;
-    throttle_debt_us -= (double) INSTR_TIME_GET_MICROSEC(elapsed);
+    throttle_debt_us -= INSTR_TIME_GET_MILLISEC(elapsed) * 1000.0;
     throttle_debt_us = Max(throttle_debt_us, -THROTTLE_MAX_CREDIT_US);
     throttle_blocks = blocks;
     throttle_time = now;

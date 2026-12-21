@@ -20,6 +20,7 @@ extern void checksum_progress_end_relation(bool started);
 extern bool checksum_progress_begin_database(uint32 nrelations);
 extern void checksum_progress_relations_finished(uint32 n);
 extern void checksum_progress_relations_claimed(uint32 claimed);
+extern void checksum_progress_parallel_relations_done(uint32 n);
 extern void checksum_progress_end_database(bool started);
 
 #endif /* PG_INTEGRITY_CHECKSUMS_PROGRESS_H */

@@ -301,6 +301,23 @@ checksum_progress_relations_claimed(uint32 claimed)
         report_relations_done();
 }
 
+/*
+ * the n relations of the parallel part of a database scan are done
+ *
+ * The leader counted only its own share as finished.  Relations it computes
+ * from here on add to all of them.
+ */
+void
+checksum_progress_parallel_relations_done(uint32 n)
+{
+    if (!database_scan_running())
+        return;
+    database_finished = n;
+    database_claimed = 0;
+    if (ensure_command())
+        report_relations_done();
+}
+
 void
 checksum_progress_end_database(bool started)
 {

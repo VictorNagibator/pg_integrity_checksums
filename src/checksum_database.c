@@ -330,6 +330,143 @@ collect_database_items(const DatabaseScanOptions *opts, Snapshot snapshot,
 }
 
 /*
+ * Relations below this many blocks (32 MB) are never split between the
+ * participants of a parallel database scan: starting workers for each would
+ * cost more than an uneven share.
+ */
+#define DATABASE_SPLIT_MIN_BLOCKS 4096
+
+/*
+ * relation_scan_blocks - blocks read to checksum one relation of the scan
+ *
+ * A logical index checksum reads the index's table.  Only used to balance
+ * the work, so 0 (unknown) is a valid answer: for a sequence, a relation that
+ * is locked, dropped or cannot be read.  The scan itself then waits for the
+ * lock or reports the problem, naming the relation.
+ */
+static BlockNumber
+relation_scan_blocks(const ChecksumRelationItem *item, bool physical)
+{
+    MemoryContext oldcontext = CurrentMemoryContext;
+    ResourceOwner oldowner = CurrentResourceOwner;
+    volatile BlockNumber nblocks = 0;
+
+    if (item->relkind == RELKIND_SEQUENCE)
+        return 0;
+
+    BeginInternalSubTransaction(NULL);
+    MemoryContextSwitchTo(oldcontext);
+
+    PG_TRY();
+    {
+        Oid         relid = item->reloid;
+
+        if (!physical && item->relkind == RELKIND_INDEX)
+            relid = IndexGetRelation(relid, true);
+
+        if (OidIsValid(relid) &&
+            ConditionalLockRelationOid(relid, AccessShareLock))
+        {
+            if (SearchSysCacheExists1(RELOID, ObjectIdGetDatum(relid)))
+            {
+                Relation    rel = relation_open(relid, NoLock);
+
+                nblocks = RelationGetNumberOfBlocks(rel);
+                relation_close(rel, NoLock);
+            }
+            UnlockRelationOid(relid, AccessShareLock);
+        }
+
+        ReleaseCurrentSubTransaction();
+        MemoryContextSwitchTo(oldcontext);
+        CurrentResourceOwner = oldowner;
+    }
+    PG_CATCH();
+    {
+        int         sqlerrcode = geterrcode();
+
+        if (is_fatal_scan_error(sqlerrcode))
+            PG_RE_THROW();
+
+        MemoryContextSwitchTo(oldcontext);
+        if (sqlerrcode == ERRCODE_QUERY_CANCELED)
+        {
+            ErrorData  *edata = CopyErrorData();
+
+            FlushErrorState();
+            RollbackAndReleaseCurrentSubTransaction();
+            MemoryContextSwitchTo(oldcontext);
+            CurrentResourceOwner = oldowner;
+            ReThrowError(edata);
+        }
+        FlushErrorState();
+        RollbackAndReleaseCurrentSubTransaction();
+        MemoryContextSwitchTo(oldcontext);
+        CurrentResourceOwner = oldowner;
+        nblocks = 0;
+    }
+    PG_END_TRY();
+
+    return nblocks;
+}
+
+/*
+ * take_leader_items - relations that a parallel scan leaves to the leader
+ *
+ * Moves two kinds of relations from items to leader_items and returns their
+ * number; *nitems becomes the number of those left.  The leader computes
+ * them outside parallel mode, one after the other.
+ *
+ *  - Indexes whose expressions or predicate call functions that are not
+ *    PARALLEL SAFE.  They cannot be evaluated in parallel mode, by the
+ *    workers or by the leader.
+ *  - Relations so large that the participant that got one would still be
+ *    busy with it when the others have run out of work: more than half of an
+ *    even share.  Outside parallel mode the scan of such a relation starts
+ *    workers of its own, which split its blocks.
+ *
+ * The aggregate does not depend on the order in which relations are folded
+ * in.
+ */
+static uint32
+take_leader_items(ChecksumRelationItem *items, uint32 *nitems, int workers,
+                  bool physical, ChecksumRelationItem *leader_items)
+{
+    BlockNumber *blocks = palloc(sizeof(BlockNumber) * Max(*nitems, 1));
+    uint64      total = 0;
+    uint32      nleader = 0;
+    uint32      nleft = 0;
+    uint32      i;
+
+    for (i = 0; i < *nitems; i++)
+    {
+        blocks[i] = relation_scan_blocks(&items[i], physical);
+        total += blocks[i];
+        CHECK_FOR_INTERRUPTS();
+    }
+
+    for (i = 0; i < *nitems; i++)
+    {
+        bool        leader;
+
+        leader = blocks[i] >= DATABASE_SPLIT_MIN_BLOCKS &&
+            (uint64) blocks[i] * 2 * (uint64) (workers + 1) > total;
+
+        if (!leader && !physical && items[i].relkind == RELKIND_INDEX)
+            leader = !pg_index_oid_definition_parallel_safe(items[i].reloid);
+
+        if (leader)
+            leader_items[nleader++] = items[i];
+        else
+            items[nleft++] = items[i];
+    }
+
+    pfree(blocks);
+    *nitems = nleft;
+    return nleader;
+}
+
+/*
  * compute_database_checksum_internal - core database checksum calculation
  *
  * Collects the relations of the database that "opts" selects, as the
@@ -351,12 +488,12 @@ compute_database_checksum_internal(const DatabaseScanOptions *opts,
                                    DatabaseRelations *out)
 {
     ChecksumRelationItem *items;
-    ChecksumRelationItem *serial_items;
+    ChecksumRelationItem *leader_items;
     uint32      nitems;
     ChecksumAggregate agg;
     uint32      skipped = 0;
     int         workers;
-    uint32      nserial = 0;
+    uint32      nleader = 0;
     bool        progress_started;
 
     if (opts->physical)
@@ -369,20 +506,18 @@ compute_database_checksum_internal(const DatabaseScanOptions *opts,
 
     progress_started = checksum_progress_begin_database(nitems);
 
-    /* Indexes that a parallel scan must leave to the leader; see below. */
-    serial_items = (ChecksumRelationItem *)
+    /* What a parallel scan leaves to the leader; see take_leader_items(). */
+    leader_items = (ChecksumRelationItem *)
         palloc(Max(nitems, 1) * sizeof(ChecksumRelationItem));
 
     workers = pg_integrity_checksums_worker_count();
-    if (nitems < (uint32) workers)
-        workers = (int) nitems;
-
     /*
      * A logical index checksum is computed from the heap, so a serial scan
      * reads each table once for itself and all of its indexes instead of
-     * once per relation.  A parallel scan hands out whole relations, and
-     * grouping would give one participant a table together with all of its
-     * indexes; there the per-relation split balances the work better.
+     * once per relation.  A parallel scan hands out whole relations (all but
+     * the largest), and grouping would give one participant a table together
+     * with all of its indexes; there the per-relation split balances the work
+     * better.
      */
     if (!opts->physical && opts->include_indexes && workers < 1)
         group_database_items(items, nitems);
@@ -392,56 +527,39 @@ compute_database_checksum_internal(const DatabaseScanOptions *opts,
                                &agg, &skipped);
     else
     {
-        /*
-         * Indexes whose expressions or predicate call functions that are not
-         * PARALLEL SAFE cannot be evaluated in parallel mode, by the workers
-         * or by the leader.  Take them out of the parallel scan and compute
-         * them afterwards, outside parallel mode.  The aggregate does not
-         * depend on the order in which relations are folded in.
-         */
-        if (!opts->physical && opts->include_indexes)
-        {
-            uint32      nparallel = 0;
-            uint32      i;
-
-            for (i = 0; i < nitems; i++)
-            {
-                if (items[i].relkind == RELKIND_INDEX &&
-                    !pg_index_oid_definition_parallel_safe(items[i].reloid))
-                    serial_items[nserial++] = items[i];
-                else
-                    items[nparallel++] = items[i];
-            }
-            nitems = nparallel;
-        }
+        nleader = take_leader_items(items, &nitems, workers, opts->physical,
+                                    leader_items);
 
         if (nitems > 0)
+        {
             pg_integrity_checksums_parallel_scan_database(opts->physical,
                                                           items, nitems,
                                                           Min(workers, (int) nitems),
                                                           opts->algo, &agg,
                                                           &skipped);
+            checksum_progress_parallel_relations_done(nitems);
+        }
 
-        compute_database_items(serial_items, 0, nserial, opts->physical,
+        compute_database_items(leader_items, 0, nleader, opts->physical,
                                opts->algo, &agg, &skipped);
     }
 
     if (out != NULL)
     {
-        /* The serial leftovers of a parallel scan follow the others. */
-        if (nserial > 0)
+        /* What the leader computed alone follows the others. */
+        if (nleader > 0)
         {
             items = (ChecksumRelationItem *)
-                repalloc(items, (nitems + nserial) * sizeof(ChecksumRelationItem));
-            memcpy(items + nitems, serial_items,
-                   nserial * sizeof(ChecksumRelationItem));
+                repalloc(items, (nitems + nleader) * sizeof(ChecksumRelationItem));
+            memcpy(items + nitems, leader_items,
+                   nleader * sizeof(ChecksumRelationItem));
         }
         out->items = items;
-        out->nitems = nitems + nserial;
+        out->nitems = nitems + nleader;
     }
     else
         pfree(items);
-    pfree(serial_items);
+    pfree(leader_items);
 
     /*
      * The per-relation functions report every skipped relation in their

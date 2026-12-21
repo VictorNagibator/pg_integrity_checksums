@@ -279,8 +279,9 @@ func TestIntegrationCompareLogicalReplica(t *testing.T) {
 	}
 	dropOther()
 
-	// The replica stops before the recheck: exit code 2, with the report of
-	// the first comparison.
+	// The slot is gone before the recheck: exit code 2, with the report of
+	// the first comparison.  A slot that only lags would make this depend on
+	// time: an idle subscriber can take 10 s to confirm a position.
 	execAll(t, tgt, name, "UPDATE $S.t SET v = 'corrupt' WHERE id = 7")
 	var report bytes.Buffer
 	stderr := &onMessage{text: "rechecking the differing rows", fn: func() {
@@ -297,17 +298,17 @@ func TestIntegrationCompareLogicalReplica(t *testing.T) {
 				t.Fatal("the subscription did not stop")
 			}
 		}
-		execAll(t, src, name, "INSERT INTO $S.t VALUES (1002, 'late')")
+		execAll(t, src, name, "SELECT pg_drop_replication_slot('$S')")
 	}}
 	code := Run(ctx, []string{"compare", "--source", srcDSN, "--target", tgtDSN, "--schema", name,
-		"--wait-catchup", "5s", "--recheck", "1ms"}, &report, stderr)
-	if code != 2 || !strings.Contains(report.String(), "CHANGED  (7)") || !strings.Contains(stderr.String(), "the report is that of the first comparison") {
+		"--wait-catchup", "60s", "--recheck", "1ms"}, &report, stderr)
+	if code != 2 || !strings.Contains(report.String(), "CHANGED  (7)") || !strings.Contains(stderr.String(), "no replication slot "+name+"; the report is that of the first comparison") {
 		t.Fatalf("recheck without catch-up: code=%d out=%s err=%s", code, report.String(), stderr.String())
 	}
 	if _, errOut := preflight(other); !strings.Contains(errOut, "warning: subscription "+name+" is disabled") {
 		t.Fatalf("disabled, out of scope: %s", errOut)
 	}
-	execAll(t, tgt, name, "ALTER SUBSCRIPTION $S ENABLE")
+	execAll(t, src, name, "SELECT pg_create_logical_replication_slot('$S', 'pgoutput')")
 
 	// A disabled subscription fails the preflight, and the wait without it.
 	execAll(t, tgt, name, "ALTER SUBSCRIPTION $S DISABLE")

@@ -39,6 +39,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # For keyless signing with cosign.
+      id-token: write
     needs: gate
     if: >-
       !cancelled() && github.event_name != 'pull_request' &&
@@ -87,6 +89,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Build and push
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
@@ -96,6 +99,15 @@ jobs:
           build-args: |
             PG_MAJOR=${{ matrix.pg }}
           tags: ${{ steps.tags.outputs.tags }}
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # By digest: the signature holds for every tag of the image.
+      - name: Sign the image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/victornagibator/pg_integrity_checksums@${DIGEST}"
 
   smoke:
     name: Smoke test PostgreSQL ${{ matrix.pg }} image

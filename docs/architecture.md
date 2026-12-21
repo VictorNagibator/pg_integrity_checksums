@@ -176,9 +176,12 @@ fails, the subtransaction is rolled back and the relations are computed one
 by one, which keeps the warnings, strict-mode errors and skipped count of the
 per-relation scan.
 
-A parallel database scan hands out whole relations to workers and keeps the
-per-relation split: grouping would give one worker a table together with all
-of its indexes, and the work balances better without it.
+A parallel database scan leaves relations that exceed half of an even share
+of the work to the leader, which scans them afterwards with workers of their
+own (`take_leader_items()`).  Relations are taken from the largest down, and
+the share is that of what is left.  The scan hands out the other relations
+whole and keeps the per-relation split: grouping would give one worker a table
+together with all of its indexes, and the work balances better without it.
 
 ## Snapshots, locks and privileges
 
@@ -242,7 +245,7 @@ The implementation is split into a small set of translation units in `src/`; ins
 | `checksum_database_relation.c` | one relation of a database scan: locking, errors and skipped relations; dispatch of a range of relations (also used by parallel workers) |
 | `checksum_database_group.c` | grouped logical database scan: a table and its indexes in one heap pass, and the ordering that forms the groups |
 | `checksum_utility.c` | generic data/text checksum helpers |
-| `checksum_diff.c` | key bucket, row and block range checksums for locating differing rows |
+| `checksum_diff.c` | checksums of chosen columns; key bucket, row and block range checksums for locating differing rows |
 | `checksum_sequence.c` | logical sequence checksums (definition plus `last_value`/`is_called`) |
 | `checksum_progress.c` | progress of running scans in the backend status, and `pg_integrity_checksums_progress()` |
 | `checksum_throttle.c` | read rate limit (`pg_integrity_checksums.max_read_rate`) of block readers and page verification |

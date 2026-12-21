@@ -11,8 +11,8 @@
  * needs neither shared memory of its own nor shared_preload_libraries.
  *
  * Only the backend that runs the SQL function reports; parallel workers do
- * not, and the leader reports the blocks or relations claimed by all
- * participants.  A scan that runs inside another command that reports
+ * not, and the leader reports the blocks claimed by all participants, or the
+ * relations that they must have finished.  A scan that runs inside another command that reports
  * progress (a checksum function called by COPY, say) does not report, so as
  * not to overwrite that command's progress.
  *
@@ -290,13 +290,35 @@ checksum_progress_relations_finished(uint32 n)
         report_relations_done();
 }
 
-/* a parallel scan has handed out this many relations */
+/*
+ * a parallel scan has handed out this many relations
+ *
+ * Called by the leader, which is not working on one of them.  Each worker
+ * has at most one unfinished relation, so the others are done.
+ */
 void
-checksum_progress_relations_claimed(uint32 claimed)
+checksum_progress_relations_claimed(uint32 claimed, int workers)
 {
     if (!database_scan_running())
         return;
-    database_claimed = claimed;
+    database_claimed = Max((int64) claimed - workers, 0);
+    if (ensure_command())
+        report_relations_done();
+}
+
+/*
+ * the n relations of the parallel part of a database scan are done
+ *
+ * The leader counted only its own share as finished.  Relations it computes
+ * from here on add to all of them.
+ */
+void
+checksum_progress_parallel_relations_done(uint32 n)
+{
+    if (!database_scan_running())
+        return;
+    database_finished = n;
+    database_claimed = 0;
     if (ensure_command())
         report_relations_done();
 }

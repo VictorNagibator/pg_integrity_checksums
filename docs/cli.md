@@ -288,6 +288,7 @@ Options:
 | `--application-name` | | Value for `pg_stat_activity.application_name` |
 | `--format` | `text` | `text`, `json` or `junit` |
 | `--output` | `-` | Report file; `-` means stdout |
+| `--metrics-file` | | Also write [Prometheus metrics](#prometheus-metrics) to this `.prom` file |
 | `--fail-on` | `any` | `changed`, `schema-changed`, `new`, `missing`, `any`, `none` |
 | `--show-ok` | false | Include unchanged objects in text output |
 | `--allow-version-mismatch` | false | Allow a different PostgreSQL major |
@@ -334,6 +335,13 @@ ONLY_IN_TARGET public.audit_tmp
 tables=2 equal=0 different=1 only_in_source=0 only_in_target=1 schema_differs=0 errors=0 missing_rows=1 extra_rows=1 changed_rows=1
 ```
 
+A logical replica of a database that is being written to:
+
+```bash
+pg_integrity_checksums compare --source "$PRIMARY_URL" --target "$REPLICA_URL" \
+  --preflight --wait-catchup 60s --recheck 5s
+```
+
 - Tables (ordinary, partitioned and materialized views; partitions through
   their parent) are matched by `schema.table`; `--schema`, `--exclude-schema`,
   `--table`, `--exclude-table` and `--include-system` select them as in
@@ -345,7 +353,6 @@ tables=2 equal=0 different=1 only_in_source=0 only_in_target=1 schema_differs=0 
 - `--profile` takes `source`, `target`, the scope (`schema`,
   `exclude_schema`, `table`, `exclude_table`, `include_system`), `workers`,
   `timeout`, `connect_timeout`, `application_name`, `show_ok` and `format`
-  (`text` or `json`; another value, such as verify's `junit`, is ignored)
   from the profile, as the [`mcp`](#mcp) command does.  Flags override it.
 - A table whose columns (names and types, in order) differ is reported as
   `schema_differs` and not compared.  An error in one table (missing
@@ -359,16 +366,43 @@ tables=2 equal=0 different=1 only_in_source=0 only_in_target=1 schema_differs=0 
   the differing buckets of a table hold at most `--max-rows` rows (default
   10000); otherwise only the bucket counts are reported.
 - Each side is read in one repeatable-read, read-only transaction, but the
-  two snapshots are taken independently: compare databases that are not
-  being written to, or expect rows in flight to show up.
+  two snapshots are taken independently: on databases that are being written
+  to, rows in flight show up as differences unless `--recheck` is given.
+- `--recheck 5s` waits five seconds, then compares the differing rows again in
+  new snapshots.  Rows that are equal or on neither side now were in flight:
+  they are dropped from the report and counted in `resolved_rows`, and a table
+  with no other difference is reported as equal.  The row counts stay those
+  of the first snapshot.  Only listed rows can be rechecked, so a table over
+  `--max-rows` stays different, and rows that change after the first snapshot
+  are not looked for.  A row that is changed all the time can still differ.
+- `--wait-catchup 60s` is for a logical replica as target: before the
+  comparison (and again before a recheck) it takes `pg_current_wal_lsn()` on
+  source, which must be the primary, and waits until the slots of target's
+  subscriptions have confirmed it.  When they do not in time, the command
+  fails with exit code `2`: before the comparison it compares nothing, before
+  a recheck it still writes the report of the first comparison.  When target
+  also subscribes to another publisher, name the slots of this source with
+  `--slot` (repeatable), or the wait fails on a slot that source does not have.
+- `--preflight` first checks what makes equal data compare as different, as
+  the [`check_prerequisites`](#mcp) tool does: extension versions, server
+  encodings, disabled subscriptions, tables whose initial copy is not done,
+  publications with a row filter, a column list or without some operations.
+  An error fails the command with exit code `2`; warnings go to stderr.  What
+  concerns only tables outside the scope is a warning.
+- `--sequences` also compares the sequences of the scope by
+  `pg_sequence_logical_checksum` (extension 2.9.0 or later on both sides).
+  Logical replication does not copy sequences, so on a subscriber they differ
+  unless synchronized.  `--recheck` does not read them again.
 - Checksums use FNV-1a 64-bit.  `--workers` sets
   `pg_integrity_checksums.workers` on both servers, which parallelizes the
   bucket scans.  `--timeout`, `--connect-timeout` and `--application-name`
   apply to both connections.
 
-`--format` accepts `text` or `json`; `--show-ok` lists equal tables in the
-text report.  Exit code is `1` when anything differs (including tables only
-on one side, schema differences and per-table errors) unless `--no-fail` is
+`--format` accepts `text`, `json` or `junit` (one test case per table and
+compared sequence); `--show-ok` lists equal tables in the text report, and
+`--metrics-file` also writes [Prometheus metrics](#prometheus-metrics).  Exit
+code is `1` when anything differs (including tables only on one side, schema
+differences, sequences and per-table errors) unless `--no-fail` is
 given, `0` when the databases match and `2` for operational errors.
 
 ### `mcp`
@@ -411,7 +445,7 @@ The tools:
 | `compare_tables` | Compares every table of the scope (optionally narrowed by `tables` patterns) and reports its status, row counts and number of differing buckets.  Equal tables are only counted unless `include_equal` is set; `limit` caps the list. |
 | `diff_table` | Lists the missing, extra and changed rows of one table (`schema` and `name`), with their `key_hash`, a page at a time (`limit`, `cursor`).  `key` and `buckets` are as `--key` and `--buckets` of `compare`. |
 | `recheck_rows` | Compares the rows of up to 1000 `key_hash` values again, in new snapshots: `equal` or `absent` when the difference is gone, `missing`, `extra` or `changed` when it is still there. |
-| `check_prerequisites` | Checks what makes equal data compare as different: extension versions, server encodings and, when target is a logical replication subscriber, disabled subscriptions, tables whose initial copy is not done, and publications on source with a row filter, a column list or without some operations.  Each finding has a severity (`error`, `warning`, `info`); `ok` is true when there is no error.  A catalog it cannot read is reported as a warning. |
+| `check_prerequisites` | Checks what makes equal data compare as different: extension versions, server encodings and, when target is a logical replication subscriber, disabled subscriptions, tables whose initial copy is not done, and publications on source with a row filter, a column list or without some operations.  Each finding has a severity (`error`, `warning`, `info`); `ok` is true when there is no error.  What concerns only tables outside the scope is a warning, and so is a catalog it cannot read. |
 | `wait_for_catchup` | Takes `pg_current_wal_lsn()` on source (the primary) and waits until the slots of target's subscriptions (or `slots`) have confirmed it, up to `timeout_seconds` (default 60, at most 600).  Returns `caught_up` false with a hint when they do not. |
 | `compare_sequences` | Compares the sequences of the scope by `pg_sequence_logical_checksum` (extension 2.9.0 or later), with their last values.  Logical replication does not copy sequences, so on a subscriber they differ unless synchronized. |
 
@@ -621,6 +655,48 @@ pg_integrity_checksums capture --db "postgresql://standby/app" \
   --hash fnv64 --output backup/app.baseline.json
 psql -h standby -d app -c "SELECT pg_wal_replay_resume()"
 ```
+
+## Prometheus metrics
+
+`verify` and `compare` run on a schedule can report to Prometheus through the
+[textfile collector](https://github.com/prometheus/node_exporter#textfile-collector)
+of node_exporter: `--metrics-file` writes the result to a `.prom` file in the
+collector's directory, next to the usual report.
+
+```bash
+pg_integrity_checksums verify --profile prod --quiet \
+  --metrics-file /var/lib/node_exporter/textfile/pgics_prod.prom
+```
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `pg_integrity_checksums_verify_objects` | `status` | Objects by status: `ok`, `changed`, `schema_changed`, `new`, `missing`, `skipped` |
+| `pg_integrity_checksums_compare_tables` | `status` | Tables by status: `equal`, `different`, `only_in_source`, `only_in_target`, `schema_differs`, `error` |
+| `pg_integrity_checksums_compare_differing_rows` | `kind` | Listed differing rows: `missing`, `extra`, `changed`; without those of tables over `--max-rows` |
+| `pg_integrity_checksums_compare_sequences` | `status` | With `--sequences`: sequences by status |
+| `pg_integrity_checksums_{verify,compare}_failed` | | `1` when differences were found (for `verify`, those chosen by `--fail-on`), also with `compare --no-fail` |
+| `pg_integrity_checksums_{verify,compare}_duration_seconds` | | How long the run took |
+| `pg_integrity_checksums_{verify,compare}_last_run_timestamp_seconds` | | When it ended |
+
+All of them also have the label `profile` (from `--profile` or
+`PGICS_PROFILE`, empty without one) and, for `verify`, `baseline` (the file
+name), `database` (the verified one) and `kind`, or, for `compare`, `source_database` and
+`target_database`.  The collector rejects two files with the same metric and
+labels, so give runs that share a database name different profiles.
+
+A run that ends with an operational error or an invalid baseline (exit codes
+`2` and `3`) does not touch the file.  Alert on its age too, or a check that
+stopped working looks like a clean one:
+
+```yaml
+- alert: DatabaseChecksumsDiffer
+  expr: pg_integrity_checksums_verify_failed == 1
+- alert: DatabaseChecksumsNotVerified
+  expr: time() - pg_integrity_checksums_verify_last_run_timestamp_seconds > 2 * 86400
+```
+
+An alert on the age does not fire when the file was never written; add
+`absent()` for a check that must exist.
 
 ## Exit codes
 

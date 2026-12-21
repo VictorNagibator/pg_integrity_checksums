@@ -9,7 +9,9 @@ For the version in pg_integrity_checksums.control this verifies that
   * the install script sql/pg_integrity_checksums--<version>.sql exists;
   * the newest section of Changes is for that version and is not empty;
   * an upgrade script from the previous Changes version exists
-    (sql/pg_integrity_checksums--<previous>--<version>.sql).
+    (sql/pg_integrity_checksums--<previous>--<version>.sql);
+  * .github/SECURITY.md lists the newest released X.Y.x of the extension
+    (Changes) and of the CLI (cli/Changes) as supported.
 
 Between releases the newest section may be headed "Unreleased" instead: when
 the control version has no section of its own yet, that section stands for
@@ -29,6 +31,37 @@ from pathlib import Path
 HEADER = re.compile(r"^([0-9][0-9A-Za-z.\-]*)(?:\s.*)?$")
 UNRELEASED = "Unreleased"
 EXT = "pg_integrity_checksums"
+# The first cell of each component's row in the table of SECURITY.md.
+SECURITY_ROWS = {
+    "Changes": f"Extension `{EXT}`",
+    "cli/Changes": f"CLI `{EXT}`",
+}
+
+
+def check_security_policy(root: Path) -> list:
+    """Compare the supported versions with the newest released ones."""
+    problems = []
+    policy = (root / ".github" / "SECURITY.md").read_text()
+    for changes, component in SECURITY_ROWS.items():
+        released = [
+            m.group(1)
+            for line in (root / changes).read_text().splitlines()
+            if (m := HEADER.match(line))
+        ]
+        if not released:
+            problems.append(f"{changes} has no version sections")
+            continue
+        series = ".".join(released[0].split(".")[:2]) + ".x"
+        row = re.search(
+            rf"^\| {re.escape(component)} \| ([^|]*?) \|", policy, flags=re.MULTILINE
+        )
+        if not row:
+            problems.append(f"SECURITY.md has no supported version of: {component}")
+        elif row.group(1) != series:
+            problems.append(
+                f"SECURITY.md supports {row.group(1)} of {component}, expected {series}"
+            )
+    return problems
 
 
 def main() -> int:
@@ -100,6 +133,8 @@ def main() -> int:
                 upgrade = f"sql/{EXT}--{previous}--{version}.sql"
                 if not (root / upgrade).is_file():
                     problems.append(f"missing upgrade script {upgrade}")
+
+    problems += check_security_policy(root)
 
     if problems:
         for problem in problems:

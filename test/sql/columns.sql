@@ -70,28 +70,32 @@ INSERT INTO col_part SELECT * FROM col_a;
 SELECT pg_table_columns_checksum('col_part', '{n,id}') =
        pg_table_columns_checksum('col_a', '{n,id}') AS partitioned;
 
--- Parallel scans return the same values.
+-- Parallel scans return the same values.  The low fillfactor gives the
+-- partition many chunks of blocks, so that the workers get some of them and
+-- not only the leader; its columns are in another order.
+CREATE TABLE col_big (id integer, v text, n numeric) PARTITION BY RANGE (id);
+CREATE TABLE col_big1 (n numeric, id integer, v text) WITH (fillfactor = 10);
+ALTER TABLE col_big ATTACH PARTITION col_big1 FOR VALUES FROM (0) TO (100000);
+INSERT INTO col_big SELECT g, 'v' || g, g / 4.0 FROM generate_series(1, 20000) g;
 CREATE TEMP TABLE col_serial AS
-SELECT 'table' AS what, pg_table_columns_checksum('col_part', '{n,id}') AS checksum
+SELECT 'table' AS what, pg_table_columns_checksum('col_big', '{v,id}') AS checksum
 UNION ALL
 SELECT 'bucket ' || bucket, checksum
-FROM pg_table_bucket_checksums('col_a', 8, '{v,id}', columns => '{n,v}')
+FROM pg_table_bucket_checksums('col_big', 8, '{v,id}', columns => '{n,v}')
 UNION ALL
 SELECT 'row ' || key, row_checksum
-FROM pg_table_row_checksums('col_a', columns => '{n,v}');
+FROM pg_table_row_checksums('col_big', key_columns => '{id}', columns => '{n,v}');
 SET pg_integrity_checksums.workers = 2;
-SET parallel_setup_cost = 0;
 SELECT count(*) AS compared, count(*) FILTER (WHERE s.checksum IS DISTINCT FROM p.checksum) AS differing
 FROM col_serial s
 FULL JOIN (
-    SELECT 'table' AS what, pg_table_columns_checksum('col_part', '{n,id}') AS checksum
+    SELECT 'table' AS what, pg_table_columns_checksum('col_big', '{v,id}') AS checksum
     UNION ALL
     SELECT 'bucket ' || bucket, checksum
-    FROM pg_table_bucket_checksums('col_a', 8, '{v,id}', columns => '{n,v}')
+    FROM pg_table_bucket_checksums('col_big', 8, '{v,id}', columns => '{n,v}')
     UNION ALL
     SELECT 'row ' || key, row_checksum
-    FROM pg_table_row_checksums('col_a', columns => '{n,v}')) p USING (what);
-RESET parallel_setup_cost;
+    FROM pg_table_row_checksums('col_big', key_columns => '{id}', columns => '{n,v}')) p USING (what);
 RESET pg_integrity_checksums.workers;
 
 -- An empty table, and NULL arguments.
@@ -118,5 +122,5 @@ SET ROLE regress_columns_reader;
 SELECT pg_table_columns_checksum('col_a', '{id}');
 RESET ROLE;
 
-DROP TABLE col_a, col_b, col_vn, col_part, col_empty;
+DROP TABLE col_a, col_b, col_vn, col_part, col_big, col_empty;
 DROP ROLE regress_columns_reader;

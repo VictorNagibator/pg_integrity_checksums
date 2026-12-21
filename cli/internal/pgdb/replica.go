@@ -10,7 +10,7 @@ import (
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/baseline"
 )
 
-// This file holds the catalog queries the mcp command uses to check that a
+// This file holds the catalog queries the compare and mcp commands use to check that a
 // comparison can succeed (logical replication state, encodings) and to
 // compare sequences.
 
@@ -28,6 +28,54 @@ func (s *Side) InRecovery(ctx context.Context) (bool, error) {
 	return r, err
 }
 
+// ReplicatedTable is a table of a subscription or a publication.
+type ReplicatedTable struct {
+	Schema string
+	Name   string
+	State  string // srsubstate, for a table of a subscription
+	// root is the table itself or, for a partition, its topmost parent: a
+	// comparison reads partitions through it.
+	root Candidate
+}
+
+func (t ReplicatedTable) String() string {
+	s := t.Schema + "." + t.Name
+	if t.State != "" {
+		s += " (" + t.State + ")"
+	}
+	return s
+}
+
+// InScope reports whether a comparison of the scope reads the table.
+func (t ReplicatedTable) InScope(scope baseline.Scope) bool {
+	return matchesScope(t.root, scope)
+}
+
+// replicatedTables runs a query that selects from pg_class c, with the
+// joins and conditions in from and state as the last column.
+func (s *Side) replicatedTables(ctx context.Context, state, from string, arg any) ([]ReplicatedTable, error) {
+	rows, err := s.tx.QueryContext(ctx,
+		"SELECT n.nspname, c.relname, rn.nspname, r.relname, "+state+" "+
+			"FROM pg_catalog.pg_class c "+
+			"JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "+
+			"JOIN pg_catalog.pg_class r ON r.oid = COALESCE(pg_catalog.pg_partition_root(c.oid)::oid, c.oid) "+
+			"JOIN pg_catalog.pg_namespace rn ON rn.oid = r.relnamespace "+
+			from+" ORDER BY 1, 2", arg)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ReplicatedTable
+	for rows.Next() {
+		t := ReplicatedTable{root: Candidate{Kind: baseline.ObjectTable}}
+		if err := rows.Scan(&t.Schema, &t.Name, &t.root.Schema, &t.root.Name, &t.State); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 // Subscription is a logical replication subscription of the current
 // database.
 type Subscription struct {
@@ -35,9 +83,20 @@ type Subscription struct {
 	Enabled      bool
 	Slot         string // empty when the subscription has no slot
 	Publications []string
-	// NotReady lists the tables whose initial copy or synchronization is
-	// not done, as "schema.table (state)".
-	NotReady []string
+	// Tables lists the tables known to the subscription.
+	Tables []ReplicatedTable
+}
+
+// NotReady returns the tables whose initial copy or synchronization is not
+// done.
+func (s Subscription) NotReady() []ReplicatedTable {
+	var out []ReplicatedTable
+	for _, t := range s.Tables {
+		if t.State != "r" {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // Subscriptions lists the subscriptions of the current database.  The
@@ -76,26 +135,9 @@ func (s *Side) Subscriptions(ctx context.Context) ([]Subscription, error) {
 	}
 	out := make([]Subscription, 0, len(subs))
 	for _, x := range subs {
-		nr, err := s.tx.QueryContext(ctx,
-			"SELECT n.nspname || '.' || c.relname || ' (' || sr.srsubstate::text || ')' "+
-				"FROM pg_catalog.pg_subscription_rel sr "+
-				"JOIN pg_catalog.pg_class c ON c.oid = sr.srrelid "+
-				"JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "+
-				"WHERE sr.srsubid = $1::oid AND sr.srsubstate <> 'r' ORDER BY 1", x.oid)
-		if err != nil {
+		if x.Tables, err = s.replicatedTables(ctx, "sr.srsubstate::text",
+			"JOIN pg_catalog.pg_subscription_rel sr ON sr.srrelid = c.oid WHERE sr.srsubid = $1::oid", x.oid); err != nil {
 			return nil, fmt.Errorf("read tables of subscription %s: %w", x.Name, err)
-		}
-		for nr.Next() {
-			var t string
-			if err := nr.Scan(&t); err != nil {
-				nr.Close()
-				return nil, err
-			}
-			x.NotReady = append(x.NotReady, t)
-		}
-		nr.Close()
-		if err := nr.Err(); err != nil {
-			return nil, err
 		}
 		out = append(out, x.Subscription)
 	}
@@ -107,10 +149,12 @@ type Publication struct {
 	Name string
 	// Missing operations: insert, update, delete or truncate.
 	NotPublished []string
+	// Tables lists all published tables.
+	Tables []ReplicatedTable
 	// Tables published with a row filter or a column list (PostgreSQL 15
-	// and later), as "schema.table".
-	RowFilters  []string
-	ColumnLists []string
+	// and later).
+	RowFilters  []ReplicatedTable
+	ColumnLists []ReplicatedTable
 }
 
 // Publications reads the named publications; names not found are left out.
@@ -153,6 +197,11 @@ func (s *Side) Publications(ctx context.Context, names []string) ([]Publication,
 	}
 	out := make([]Publication, 0, len(pubs))
 	for _, p := range pubs {
+		if p.Tables, err = s.replicatedTables(ctx, "''",
+			"JOIN pg_catalog.pg_publication_tables pt ON pt.schemaname = n.nspname AND pt.tablename = c.relname "+
+				"WHERE pt.pubname = $1", p.Name); err != nil {
+			return nil, fmt.Errorf("read published tables: %w", err)
+		}
 		if s.PostgresVersion >= 150000 {
 			if p.RowFilters, err = s.publishedTables(ctx, p.oid, "pr.prqual IS NOT NULL"); err != nil {
 				return nil, err
@@ -166,25 +215,13 @@ func (s *Side) Publications(ctx context.Context, names []string) ([]Publication,
 	return out, nil
 }
 
-func (s *Side) publishedTables(ctx context.Context, pubOID int64, cond string) ([]string, error) {
-	rows, err := s.tx.QueryContext(ctx,
-		"SELECT n.nspname || '.' || c.relname FROM pg_catalog.pg_publication_rel pr "+
-			"JOIN pg_catalog.pg_class c ON c.oid = pr.prrelid "+
-			"JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "+
-			"WHERE pr.prpubid = $1::oid AND "+cond+" ORDER BY 1", pubOID)
+func (s *Side) publishedTables(ctx context.Context, pubOID int64, cond string) ([]ReplicatedTable, error) {
+	out, err := s.replicatedTables(ctx, "''",
+		"JOIN pg_catalog.pg_publication_rel pr ON pr.prrelid = c.oid WHERE pr.prpubid = $1::oid AND "+cond, pubOID)
 	if err != nil {
 		return nil, fmt.Errorf("read published tables: %w", err)
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var t string
-		if err := rows.Scan(&t); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // HasSequenceChecksums reports whether the extension has

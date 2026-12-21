@@ -43,7 +43,7 @@ _pg_integrity_checksums() {
       return 0
       ;;
   esac
-  COMPREPLY=( $(compgen -W "--db --dsn --config --profile --baseline --output --kind --format --fail-on --table --exclude-table --schema --exclude-schema --workers --timeout --connect-timeout --application-name --quiet --strict --show-ok --changed-since --allow-version-mismatch --yes --dry-run --objects --no-fail --source --target --key --buckets --max-rows --include-system --show-keys" -- "$cur") )
+  COMPREPLY=( $(compgen -W "--db --dsn --config --profile --baseline --output --kind --format --fail-on --table --exclude-table --schema --exclude-schema --workers --timeout --connect-timeout --application-name --quiet --strict --show-ok --changed-since --allow-version-mismatch --yes --dry-run --objects --no-fail --source --target --key --buckets --max-rows --sequences --preflight --wait-catchup --slot --recheck --include-system --show-keys" -- "$cur") )
 }
 complete -F _pg_integrity_checksums pg_integrity_checksums
 `

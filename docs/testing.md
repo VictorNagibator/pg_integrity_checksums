@@ -287,12 +287,12 @@ failed jobs of the release workflows.
 
 The Release workflow then checks that the tag, the control file and
 `META.json` agree, builds the PGXN archive with `make dist` and verifies its
-contents, takes the release notes from the `Changes` entry (it fails rather
+contents, signs it with Sigstore, takes the release notes from the `Changes` entry (it fails rather
 than publish empty notes), creates the GitHub Release (tags with `-rc`,
 `-beta` or `-alpha` become pre-releases) and uploads the archive to
 [PGXN](https://manager.pgxn.org/) when the `PGXN_USERNAME` and
-`PGXN_PASSWORD` secrets are set.  The Docker images workflow publishes the
-`pgNN-vX.Y.Z` and `pgNN` images.
+`PGXN_PASSWORD` secrets are set.  The Docker images workflow publishes and
+signs the `pgNN-vX.Y.Z` and `pgNN` images.
 
 `make dist` packs `HEAD` into `pg_integrity_checksums-<version>.zip`, so it can
 also be run locally to inspect the archive.

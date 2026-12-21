@@ -248,8 +248,22 @@ DIFFERENT      public.orders source_rows=100000 target_rows=100000 differing_buc
 tables=2 equal=1 different=1 only_in_source=0 only_in_target=0 schema_differs=0 errors=0 missing_rows=1 extra_rows=1 changed_rows=1
 ```
 
-It exits with code `1` when anything differs.  The catch-up check of step 2
-still applies: each side is read in its own snapshot.
+It exits with code `1` when anything differs.  Each side is read in its own
+snapshot, so step 2 still applies.  The command can do it, together with the
+checks of step 1 that can be read from the catalogs:
+
+```bash
+pg_integrity_checksums compare \
+  --source "postgresql://primary/app" \
+  --target "postgresql://replica/app" \
+  --schema public --preflight --wait-catchup 60s --recheck 5s
+```
+
+`--preflight` fails when a subscription is disabled or not ready or a
+publication sends only part of a table, `--wait-catchup` waits until the
+subscriber has confirmed the publisher's current WAL position, and
+`--recheck` compares the differing rows again, so that rows still in flight
+are not reported: writes on the publisher need not stop.
 
 ## Or let an AI agent do it
 

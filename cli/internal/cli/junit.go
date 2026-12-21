@@ -25,6 +25,7 @@ type junitCase struct {
 	ClassName string        `xml:"classname,attr"`
 	Failure   *junitFailure `xml:"failure,omitempty"`
 	Skipped   *junitSkip    `xml:"skipped,omitempty"`
+	SystemOut string        `xml:"system-out,omitempty"`
 }
 
 type junitFailure struct {
@@ -69,13 +70,16 @@ func writeJUnit(w io.Writer, name string, changes []baseline.Change, summary bas
 		}
 		cases = append(cases, tc)
 	}
-	doc := junitTestSuites{Suites: []junitSuite{{
+	return encodeJUnit(w, junitTestSuites{Suites: []junitSuite{{
 		Name:     name,
 		Tests:    summary.Total(),
 		Failures: summary.Changed + summary.SchemaChanged + summary.New + summary.Missing,
 		Skipped:  summary.Skipped,
 		Cases:    cases,
-	}}}
+	}}})
+}
+
+func encodeJUnit(w io.Writer, doc junitTestSuites) error {
 	if _, err := io.WriteString(w, xml.Header); err != nil {
 		return err
 	}

@@ -327,7 +327,7 @@ func TestIntegrationCompareProfile(t *testing.T) {
 		"    target: env:PGICS_TEST_CMP_TARGET\n"+
 		"    schema: ["+schema+"]\n"+
 		"    exclude_table: ["+schema+".b]\n"+
-		"    format: junit\n"+ // a verify format: ignored by compare
+		"    format: text\n"+
 		"    show_ok: true\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

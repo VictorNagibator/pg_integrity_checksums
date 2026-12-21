@@ -479,7 +479,8 @@ the relation identity.
 
 The scan is the one of the aggregate functions, with the same snapshot for
 every relation, the same relation selection, the same parallelism
-(`pg_integrity_checksums.workers` hands whole relations to workers) and, for a
+(`pg_integrity_checksums.workers` hands whole relations to workers and
+splits the largest ones) and, for a
 serial logical scan, one heap pass per table for the table and all of its
 indexes.  Strict mode applies: with `strict = on` a relation without a usable
 checksum fails the call; with `strict = off` it is returned with status

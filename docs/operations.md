@@ -113,6 +113,33 @@ SELECT pg_table_physical_checksum('large_table'::regclass, false);
 RESET pg_integrity_checksums.workers;
 ```
 
+### Limiting the read rate
+
+A checksum reads as fast as it can, which can slow down everything else that
+uses the same storage.  `pg_integrity_checksums.max_read_rate` (default `0`, no
+limit) caps it, for one session or for a role:
+
+```sql
+SET pg_integrity_checksums.max_read_rate = '50MB';  -- per second
+SELECT pg_database_logical_checksum();
+
+ALTER ROLE monitor SET pg_integrity_checksums.max_read_rate = '50MB';
+```
+
+- A number without a unit is in kB per second.
+- The limit holds for all processes of a parallel scan together, and for TOAST
+  values and page verification too.  Two sessions each have their own.
+- Blocks found in shared buffers do not count, so a scan of cached data is not
+  slowed down.  Blocks in the operating system's cache do count: PostgreSQL
+  cannot tell them from blocks on disk.
+- It limits an average: reads come in bursts of up to a few hundred kB.
+- A slower scan keeps its snapshot longer, and `VACUUM` cannot remove rows that
+  died after the snapshot was taken.  With a limit of 50 MB per second, 1 TB
+  takes about six hours.  To avoid that on a busy primary, scan a standby or
+  checksum the tables one by one.
+
+The result does not depend on the limit.
+
 ### Database checksums and parallelism
 
 A serial logical database checksum reads each table once for the table and

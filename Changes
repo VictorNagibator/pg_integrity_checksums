@@ -2,6 +2,10 @@ Revision history for pg_integrity_checksums (formerly pg_checksums)
 
 Unreleased
 
+    - pg_integrity_checksums.max_read_rate limits how fast scans read from
+      storage, for example '50MB' per second.  It covers TOAST values, page
+      verification and all processes of a parallel scan together; blocks
+      found in shared buffers do not count.  The default is no limit.
     - Fix: table, row, bucket, block and index checksums of a temporary table
       of another session fail with "cannot access temporary tables of other
       sessions", as reading the table does.  On PostgreSQL 17 and later they

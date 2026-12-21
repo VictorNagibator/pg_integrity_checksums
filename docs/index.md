@@ -57,6 +57,8 @@ or 64-bit.
 - **No primary key required** for logical table and database checksums.
 - **Partition-aware** table and index checksums.
 - **Parallel scans** through `pg_integrity_checksums.workers`.
+- **Read rate limit** for busy servers
+  (`pg_integrity_checksums.max_read_rate`).
 - **CI-friendly baselines** from the companion CLI, with text, JSON and JUnit
   reports.
 

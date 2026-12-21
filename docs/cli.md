@@ -383,7 +383,8 @@ pg_integrity_checksums compare --source "$PRIMARY_URL" --target "$REPLICA_URL" \
   the [`check_prerequisites`](#mcp) tool does: extension versions, server
   encodings, disabled subscriptions, tables whose initial copy is not done,
   publications with a row filter, a column list or without some operations.
-  An error fails the command with exit code `2`; warnings go to stderr.
+  An error fails the command with exit code `2`; warnings go to stderr.  What
+  concerns only tables outside the scope is a warning.
 - `--sequences` also compares the sequences of the scope by
   `pg_sequence_logical_checksum` (extension 2.9.0 or later on both sides).
   Logical replication does not copy sequences, so on a subscriber they differ
@@ -439,7 +440,7 @@ The tools:
 | `compare_tables` | Compares every table of the scope (optionally narrowed by `tables` patterns) and reports its status, row counts and number of differing buckets.  Equal tables are only counted unless `include_equal` is set; `limit` caps the list. |
 | `diff_table` | Lists the missing, extra and changed rows of one table (`schema` and `name`), with their `key_hash`, a page at a time (`limit`, `cursor`).  `key` and `buckets` are as `--key` and `--buckets` of `compare`. |
 | `recheck_rows` | Compares the rows of up to 1000 `key_hash` values again, in new snapshots: `equal` or `absent` when the difference is gone, `missing`, `extra` or `changed` when it is still there. |
-| `check_prerequisites` | Checks what makes equal data compare as different: extension versions, server encodings and, when target is a logical replication subscriber, disabled subscriptions, tables whose initial copy is not done, and publications on source with a row filter, a column list or without some operations.  Each finding has a severity (`error`, `warning`, `info`); `ok` is true when there is no error.  A catalog it cannot read is reported as a warning. |
+| `check_prerequisites` | Checks what makes equal data compare as different: extension versions, server encodings and, when target is a logical replication subscriber, disabled subscriptions, tables whose initial copy is not done, and publications on source with a row filter, a column list or without some operations.  Each finding has a severity (`error`, `warning`, `info`); `ok` is true when there is no error.  What concerns only tables outside the scope is a warning, and so is a catalog it cannot read. |
 | `wait_for_catchup` | Takes `pg_current_wal_lsn()` on source (the primary) and waits until the slots of target's subscriptions (or `slots`) have confirmed it, up to `timeout_seconds` (default 60, at most 600).  Returns `caught_up` false with a hint when they do not. |
 | `compare_sequences` | Compares the sequences of the scope by `pg_sequence_logical_checksum` (extension 2.9.0 or later), with their last values.  Logical replication does not copy sequences, so on a subscriber they differ unless synchronized. |
 

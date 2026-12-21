@@ -166,7 +166,7 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	if !*quiet {
 		run.info = func(format string, args ...any) { fmt.Fprintf(stderr, format+"\n", args...) }
 	}
-	if err := run.prepare(ctx, *preflight); err != nil {
+	if err := run.prepare(ctx, *preflight, scope); err != nil {
 		return commandError(stderr, err)
 	}
 	if err := run.open(ctx); err != nil {
@@ -270,7 +270,7 @@ func (c *compareRun) close() {
 
 // prepare does what --preflight and --wait-catchup ask for before the
 // comparison.
-func (c *compareRun) prepare(ctx context.Context, preflight bool) error {
+func (c *compareRun) prepare(ctx context.Context, preflight bool, scope baseline.Scope) error {
 	if !preflight && c.wait == 0 {
 		return nil
 	}
@@ -278,7 +278,7 @@ func (c *compareRun) prepare(ctx context.Context, preflight bool) error {
 		return err
 	}
 	if preflight {
-		p, err := compare.CheckPrerequisites(ctx, c.source, c.target)
+		p, err := compare.CheckPrerequisites(ctx, c.source, c.target, scope)
 		if err != nil {
 			return fmt.Errorf("--preflight: %w", err)
 		}

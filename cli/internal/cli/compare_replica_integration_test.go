@@ -218,6 +218,42 @@ func TestIntegrationCompareLogicalReplica(t *testing.T) {
 		t.Fatalf("caught up: code=%d out=%s err=%s", code, out, errOut)
 	}
 
+	// What concerns only tables outside the scope is a warning.
+	other := name + "_o"
+	for _, db := range []*sql.DB{src, tgt} {
+		execAll(t, db, name, "CREATE SCHEMA $S_o", "CREATE TABLE $S_o.u (id int PRIMARY KEY, v text)")
+	}
+	t.Cleanup(func() {
+		src.ExecContext(ctx, "DROP PUBLICATION IF EXISTS "+other)
+		src.ExecContext(ctx, "DROP SCHEMA "+other+" CASCADE")
+	})
+	execAll(t, src, name, "CREATE PUBLICATION $S_o FOR TABLE $S_o.u WITH (publish = 'insert')")
+	execAll(t, tgt, name, "ALTER SUBSCRIPTION $S SET PUBLICATION $S, $S_o WITH (refresh = false)")
+	preflight := func(schema string) (int, string) {
+		code, _, errOut := runCLI("compare", "--source", srcDSN, "--target", tgtDSN, "--schema", schema, "--preflight")
+		return code, errOut
+	}
+	if code, errOut := preflight(name); code != 0 || !strings.Contains(errOut, "warning: publication "+other+" does not publish update") {
+		t.Fatalf("operations out of scope: code=%d err=%s", code, errOut)
+	}
+	if code, errOut := preflight(other); code != 2 || !strings.Contains(errOut, "does not publish update") {
+		t.Fatalf("operations in scope: code=%d err=%s", code, errOut)
+	}
+	var version int
+	if err := src.QueryRowContext(ctx, "SELECT current_setting('server_version_num')::int").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version >= 150000 {
+		execAll(t, src, name, "ALTER PUBLICATION $S_o SET (publish = 'insert, update, delete, truncate')",
+			"ALTER PUBLICATION $S_o SET TABLE $S_o.u (id)")
+		if code, errOut := preflight(name); code != 0 || !strings.Contains(errOut, "warning: publication "+other+" sends only some columns") {
+			t.Fatalf("column list out of scope: code=%d err=%s", code, errOut)
+		}
+		if code, errOut := preflight(other); code != 2 || !strings.Contains(errOut, "--preflight: publication "+other+" sends only some columns") {
+			t.Fatalf("column list in scope: code=%d err=%s", code, errOut)
+		}
+	}
+
 	// A disabled subscription fails the preflight, and the wait without it.
 	execAll(t, tgt, name, "ALTER SUBSCRIPTION $S DISABLE")
 	execAll(t, src, name, "INSERT INTO $S.t VALUES (1001, 'late')")

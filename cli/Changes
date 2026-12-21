@@ -8,6 +8,8 @@ Unreleased
       replica has confirmed the source's WAL position; --preflight checks
       versions, encodings and the replication state first.  These were only
       in the mcp command.
+    - Change: check_prerequisites of the mcp command reports what concerns
+      only tables outside the configured scope as a warning, not an error.
     - Feature: compare --sequences compares sequences too.
     - Feature: compare --format junit.  A profile with format: junit now
       applies to compare, which ignored it and wrote text.

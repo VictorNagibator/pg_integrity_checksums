@@ -410,6 +410,25 @@ relation_scan_blocks(const ChecksumRelationItem *item, bool physical)
     return nblocks;
 }
 
+/* A relation of the scan and its size, for take_leader_items() */
+typedef struct RelationSize
+{
+    uint32      item;
+    BlockNumber blocks;
+} RelationSize;
+
+/* Largest first */
+static int
+relation_size_cmp(const void *a, const void *b)
+{
+    const RelationSize *ra = (const RelationSize *) a;
+    const RelationSize *rb = (const RelationSize *) b;
+
+    if (ra->blocks != rb->blocks)
+        return ra->blocks > rb->blocks ? -1 : 1;
+    return ra->item < rb->item ? -1 : 1;
+}
+
 /*
  * take_leader_items - relations that a parallel scan leaves to the leader
  *
@@ -425,6 +444,10 @@ relation_scan_blocks(const ChecksumRelationItem *item, bool physical)
  *    even share.  Outside parallel mode the scan of such a relation starts
  *    workers of its own, which split its blocks.
  *
+ * The share is that of the relations still in the parallel scan: those taken
+ * out are scanned after it and do not keep its participants busy.  So the
+ * relations are looked at from the largest down, each against what is left.
+ *
  * The aggregate does not depend on the order in which relations are folded
  * in.
  */
@@ -432,36 +455,54 @@ static uint32
 take_leader_items(ChecksumRelationItem *items, uint32 *nitems, int workers,
                   bool physical, ChecksumRelationItem *leader_items)
 {
-    BlockNumber *blocks = palloc(sizeof(BlockNumber) * Max(*nitems, 1));
-    uint64      total = 0;
+    RelationSize *sizes = palloc(sizeof(RelationSize) * Max(*nitems, 1));
+    bool       *leader = palloc0(sizeof(bool) * Max(*nitems, 1));
+    uint64      left = 0;
+    uint32      nsizes = 0;
     uint32      nleader = 0;
     uint32      nleft = 0;
     uint32      i;
 
     for (i = 0; i < *nitems; i++)
     {
-        blocks[i] = relation_scan_blocks(&items[i], physical);
-        total += blocks[i];
         CHECK_FOR_INTERRUPTS();
+
+        if (!physical && items[i].relkind == RELKIND_INDEX &&
+            !pg_index_oid_definition_parallel_safe(items[i].reloid))
+        {
+            leader[i] = true;
+            continue;
+        }
+
+        sizes[nsizes].item = i;
+        sizes[nsizes].blocks = relation_scan_blocks(&items[i], physical);
+        left += sizes[nsizes].blocks;
+        nsizes++;
+    }
+
+    if (nsizes > 1)
+        qsort(sizes, nsizes, sizeof(RelationSize), relation_size_cmp);
+
+    /* Once a relation stays, so do the smaller ones after it. */
+    for (i = 0; i < nsizes; i++)
+    {
+        if (sizes[i].blocks < DATABASE_SPLIT_MIN_BLOCKS ||
+            (uint64) sizes[i].blocks * 2 * (uint64) (workers + 1) <= left)
+            break;
+        leader[sizes[i].item] = true;
+        left -= sizes[i].blocks;
     }
 
     for (i = 0; i < *nitems; i++)
     {
-        bool        leader;
-
-        leader = blocks[i] >= DATABASE_SPLIT_MIN_BLOCKS &&
-            (uint64) blocks[i] * 2 * (uint64) (workers + 1) > total;
-
-        if (!leader && !physical && items[i].relkind == RELKIND_INDEX)
-            leader = !pg_index_oid_definition_parallel_safe(items[i].reloid);
-
-        if (leader)
+        if (leader[i])
             leader_items[nleader++] = items[i];
         else
             items[nleft++] = items[i];
     }
 
-    pfree(blocks);
+    pfree(sizes);
+    pfree(leader);
     *nitems = nleft;
     return nleader;
 }
@@ -511,6 +552,7 @@ compute_database_checksum_internal(const DatabaseScanOptions *opts,
         palloc(Max(nitems, 1) * sizeof(ChecksumRelationItem));
 
     workers = pg_integrity_checksums_worker_count();
+
     /*
      * A logical index checksum is computed from the heap, so a serial scan
      * reads each table once for itself and all of its indexes instead of

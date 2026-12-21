@@ -177,10 +177,11 @@ by one, which keeps the warnings, strict-mode errors and skipped count of the
 per-relation scan.
 
 A parallel database scan leaves relations that exceed half of an even share
-to the leader, which scans them afterwards with workers of their own
-(`take_leader_items()`).  It hands out the other relations whole and keeps the
-per-relation split: grouping would give one worker a table together with all
-of its indexes, and the work balances better without it.
+of the work to the leader, which scans them afterwards with workers of their
+own (`take_leader_items()`).  Relations are taken from the largest down, and
+the share is that of what is left.  The scan hands out the other relations
+whole and keeps the per-relation split: grouping would give one worker a table
+together with all of its indexes, and the work balances better without it.
 
 ## Snapshots, locks and privileges
 

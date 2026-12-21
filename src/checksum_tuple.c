@@ -785,6 +785,7 @@ pg_tuple_logical_checksum_common(Oid reloid, ItemPointer tid, ChecksumAlgo algo,
      * a buffer content lock.  The pin keeps the tuple in place.
      */
     LockBuffer(buffer, BUFFER_LOCK_UNLOCK);
+    pg_integrity_checksums_check_tuple_values(rel, &heapTuple);
     checksum = pg_tuple_logical_checksum_internal(rel, &heapTuple, algo);
     ReleaseBuffer(buffer);
     relation_close(rel, AccessShareLock);

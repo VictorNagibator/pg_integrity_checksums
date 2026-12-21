@@ -14,6 +14,7 @@
 #include "access/htup_details.h"
 #include "access/nbtree.h"
 #include "access/spgist_private.h"
+#include "access/tupmacs.h"
 #include "catalog/pg_am.h"
 #include "access/tableam.h"
 #include "catalog/index.h"
@@ -266,28 +267,27 @@ pg_integrity_checksums_check_page(Relation rel, BlockNumber blkno, Page page)
 /*
  * pg_integrity_checksums_item_is_sane - validate an item pointer against the page
  *
- * Besides ItemIdIsNormal(), check that the tuple lies between pd_upper and
- * pd_special and that its length does not run past the end of that area.
+ * Besides ItemIdIsNormal(), check that the heap tuple is aligned, lies between
+ * pd_upper and pd_special and that its length does not run past the end of
+ * that area.
  */
 bool
 pg_integrity_checksums_item_is_sane(Page page, ItemId lp)
 {
     PageHeader  phdr = (PageHeader) page;
-    char       *item;
+    Size        offset;
     Size        len;
 
     if (!ItemIdIsNormal(lp))
         return false;
 
+    /* PageGetItem() asserts that there is storage, which is to be checked. */
+    offset = ItemIdGetOffset(lp);
     len = ItemIdGetLength(lp);
-    item = (char *) PageGetItem(page, lp);
 
-    if (item < (char *) page + phdr->pd_upper)
-        return false;
-    if (item + len > (char *) page + phdr->pd_special)
-        return false;
-
-    return true;
+    return len > 0 && offset == MAXALIGN(offset) &&
+        offset >= phdr->pd_upper &&
+        offset + len <= phdr->pd_special;
 }
 
 /*
@@ -306,6 +306,122 @@ pg_integrity_checksums_check_heap_tuple(Relation rel, BlockNumber blkno,
                 (errcode(ERRCODE_DATA_CORRUPTED),
                  errmsg("corrupt tuple header in relation \"%s\" at block %u, offset %u",
                         RelationGetRelationName(rel), blkno, offnum)));
+}
+
+/*
+ * tuple_values_fit - do the null bitmap and the stored values of a heap tuple
+ * lie within it?
+ *
+ * Walks the attributes as heap_deform_tuple() does, which trusts the tuple: a
+ * corrupt length sends it, and whatever reads the value, far outside the page.
+ */
+static bool
+tuple_values_fit(TupleDesc tupdesc, HeapTuple tuple)
+{
+    HeapTupleHeader htup = tuple->t_data;
+    int         natts = HeapTupleHeaderGetNatts(htup);
+    bool        hasnull = (htup->t_infomask & HEAP_HASNULL) != 0;
+    char       *data = (char *) htup + htup->t_hoff;
+    Size        len = tuple->t_len - htup->t_hoff;
+    Size        off = 0;
+    bool        varwidth = false;
+    int         i;
+
+    if (natts > tupdesc->natts ||
+        htup->t_hoff != MAXALIGN(htup->t_hoff) ||
+        (hasnull && htup->t_hoff < SizeofHeapTupleHeader + BITMAPLEN(natts)))
+        return false;
+
+    for (i = 0; i < natts; i++)
+    {
+        Form_pg_attribute attr = TupleDescAttr(tupdesc, i);
+        Size        size;
+
+        if (hasnull && att_isnull(i, htup->t_bits))
+            continue;
+
+        if (attr->attlen > 0)
+        {
+            off = att_align_nominal(off, attr->attalign);
+            size = attr->attlen;
+        }
+        else
+        {
+            char       *value;
+
+            varwidth = true;
+            if (off >= len)
+                return false;
+
+            /*
+             * Only a short varlena is not aligned; before any other value
+             * there are zero bytes up to its alignment.  PostgreSQL releases
+             * differ in what they read when that is not so.
+             */
+            if (attr->attlen == -2 || !VARATT_IS_1B(data + off))
+            {
+                Size        aligned = att_align_nominal(off, attr->attalign);
+
+                if (aligned != off && data[off] != 0)
+                    return false;
+                off = aligned;
+                if (off >= len)
+                    return false;
+            }
+            value = data + off;
+
+            if (attr->attlen == -2)
+            {
+                size = strnlen(value, len - off) + 1;
+            }
+            else if (VARATT_IS_1B_E(value))
+            {
+                /* Only a TOAST pointer is ever stored in a table. */
+                if (len - off < VARHDRSZ_EXTERNAL ||
+                    VARTAG_EXTERNAL(value) != VARTAG_ONDISK)
+                    return false;
+                size = VARSIZE_EXTERNAL(value);
+            }
+            else if (VARATT_IS_1B(value))
+                size = VARSIZE_1B(value);
+            else
+            {
+                if (len - off < VARHDRSZ)
+                    return false;
+                size = VARSIZE_4B(value);
+                /* A compressed value starts with its original size. */
+                if (size < (VARATT_IS_4B_C(value) ? 2 * VARHDRSZ : VARHDRSZ))
+                    return false;
+            }
+        }
+
+        if (off > len || size > len - off)
+            return false;
+        off += size;
+    }
+
+    /* Without this flag, heap_getattr() trusts the cached column offsets. */
+    return !varwidth || (htup->t_infomask & HEAP_HASVARWIDTH) != 0;
+}
+
+/*
+ * pg_integrity_checksums_check_tuple_values - validate the layout of a heap
+ * tuple before its values are read
+ *
+ * What a value of a type holds is not checked: the type's send or output
+ * function does that as far as it does for any query.  The header must have
+ * passed pg_integrity_checksums_check_heap_tuple().
+ */
+void
+pg_integrity_checksums_check_tuple_values(Relation rel, HeapTuple tuple)
+{
+    if (!tuple_values_fit(RelationGetDescr(rel), tuple))
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("corrupt tuple data in relation \"%s\" at block %u, offset %u",
+                        RelationGetRelationName(rel),
+                        ItemPointerGetBlockNumber(&tuple->t_self),
+                        ItemPointerGetOffsetNumber(&tuple->t_self))));
 }
 
 /*

@@ -77,6 +77,7 @@ These come from `pg_table_bucket_checksums`, `pg_table_row_checksums` and
 | `corrupt page header in relation "..." at block ...` | The page header fails the same sanity checks as PostgreSQL's page verification | The page is damaged.  Locate the damaged pages with `pg_relation_page_checksum_status` (see [Investigating a mismatch](operations.md#investigating-a-mismatch)), check the table with `amcheck`, and restore it from a backup |
 | `corrupt line pointer in relation "..." at block ..., offset ...` | A line pointer points outside the page's tuple area | As above |
 | `corrupt tuple header in relation "..." at block ..., offset ...` | A tuple is shorter than its header, or its header length is out of range | As above |
+| `corrupt tuple data in relation "..." at block ..., offset ...` | The number of columns, the null bitmap or the length of a value does not fit into the tuple | As above |
 
 ## Extension is not installed
 

@@ -65,6 +65,9 @@ type Table struct {
 	RowsInBuckets    int64               `json:"rows_in_differing_buckets,omitempty"`
 	RowsListed       bool                `json:"rows_listed"`
 	Rows             []tablediff.RowDiff `json:"rows,omitempty"`
+	// ResolvedRows counts the rows RecheckReport found to be equal.  The row
+	// counts are still those of the first snapshot.
+	ResolvedRows int `json:"resolved_rows,omitempty"`
 }
 
 // Summary counts tables by status and differing rows by kind.
@@ -79,6 +82,7 @@ type Summary struct {
 	MissingRows   int `json:"missing_rows"`
 	ExtraRows     int `json:"extra_rows"`
 	ChangedRows   int `json:"changed_rows"`
+	ResolvedRows  int `json:"resolved_rows,omitempty"`
 }
 
 // HasDifferences reports whether anything differs: a table that is different,
@@ -100,9 +104,20 @@ type Report struct {
 	Target  SideInfo `json:"target"`
 	Tables  []Table  `json:"tables"`
 	Summary Summary  `json:"summary"`
+	// Rechecked is set by RecheckReport.
+	Rechecked bool `json:"rechecked,omitempty"`
+	// Sequences and SequenceSummary are set by callers that also ran
+	// Sequences.
+	Sequences       []Sequence       `json:"sequences,omitempty"`
+	SequenceSummary *SequenceSummary `json:"sequence_summary,omitempty"`
 	// Warnings are the messages also passed to Options.Warn.  They are not
 	// part of the JSON report.
 	Warnings []string `json:"-"`
+}
+
+// HasDifferences reports whether a table or a compared sequence differs.
+func (r Report) HasDifferences() bool {
+	return r.Summary.HasDifferences() || (r.SequenceSummary != nil && r.SequenceSummary.HasDifferences())
 }
 
 // UnknownKeyTableError is returned by Run when Options.Keys names a table
@@ -355,6 +370,9 @@ type RecheckRow struct {
 	Kind    string `json:"kind"`
 	KeyHash string `json:"key_hash"`
 	Key     string `json:"key,omitempty"`
+	// Checksums of a row that still differs; empty for the side without it.
+	SourceChecksum string `json:"source_checksum,omitempty"`
+	TargetChecksum string `json:"target_checksum,omitempty"`
 }
 
 // recheckBuckets is the bucket count Recheck reads rows with.  Any count
@@ -439,7 +457,8 @@ func Recheck(ctx context.Context, source, target *pgdb.Side, schema, name string
 		done[h] = true
 		if ds := diffs[h]; len(ds) > 0 {
 			for _, d := range ds {
-				out = append(out, RecheckRow{Kind: d.Kind, KeyHash: h, Key: d.Key})
+				out = append(out, RecheckRow{Kind: d.Kind, KeyHash: h, Key: d.Key,
+					SourceChecksum: d.SourceChecksum, TargetChecksum: d.TargetChecksum})
 			}
 			continue
 		}
@@ -471,6 +490,7 @@ func Summarize(tables []Table) Summary {
 		case Error:
 			s.Errors++
 		}
+		s.ResolvedRows += t.ResolvedRows
 		for _, r := range t.Rows {
 			switch r.Kind {
 			case tablediff.Missing:

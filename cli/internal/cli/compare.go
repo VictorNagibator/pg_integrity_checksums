@@ -2,10 +2,13 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/baseline"
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/compare"
@@ -59,6 +62,10 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	fs.Var(keys, "key", "row key of a table: schema.table=col1,col2 (repeatable; default: primary key, else the whole row)")
 	buckets := fs.Int("buckets", 0, "buckets per table (0: about 64 rows per bucket)")
 	maxRows := fs.Int64("max-rows", 10000, "list rows only when the differing buckets of a table hold at most this many rows (0: buckets only)")
+	sequences := fs.Bool("sequences", false, "compare sequences too (extension 2.9.0 or later)")
+	preflight := fs.Bool("preflight", false, "first check what makes equal data differ: versions, encodings, replication state")
+	waitCatchup := fs.Duration("wait-catchup", 0, "wait up to this long for the logical replica target to confirm source's WAL position (0: do not wait)")
+	recheck := fs.Duration("recheck", 0, "after this delay compare the differing rows again and drop those that were in flight (0: do not)")
 	workers := fs.Int("workers", 0, "pg_integrity_checksums.workers on both servers")
 	timeout := fs.Duration("timeout", 0, "statement timeout")
 	formatValue := fs.String("format", "text", "text or json")
@@ -124,8 +131,8 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	if *buckets < 0 || *buckets > tablediff.MaxBuckets {
 		return commandError(stderr, fmt.Errorf("--buckets must be between 0 and %d", tablediff.MaxBuckets))
 	}
-	if *maxRows < 0 || *workers < 0 || *timeout < 0 || *connectTimeout < 0 {
-		return commandError(stderr, errors.New("--max-rows, --workers, --timeout and --connect-timeout must be >= 0"))
+	if *maxRows < 0 || *workers < 0 || *timeout < 0 || *connectTimeout < 0 || *waitCatchup < 0 || *recheck < 0 {
+		return commandError(stderr, errors.New("--max-rows, --workers, --timeout, --connect-timeout, --wait-catchup and --recheck must be >= 0"))
 	}
 
 	scope := baseline.Scope{
@@ -156,16 +163,17 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	defer targetDB.Close()
 
-	source, err := pgdb.OpenSide(ctx, sourceDB, sideOpts)
-	if err != nil {
-		return commandError(stderr, fmt.Errorf("source: %w", err))
+	run := compareRun{sourceDB: sourceDB, targetDB: targetDB, sideOpts: sideOpts, wait: *waitCatchup}
+	defer run.close()
+	if !*quiet {
+		run.info = func(format string, args ...any) { fmt.Fprintf(stderr, format+"\n", args...) }
 	}
-	defer source.Close()
-	target, err := pgdb.OpenSide(ctx, targetDB, sideOpts)
-	if err != nil {
-		return commandError(stderr, fmt.Errorf("target: %w", err))
+	if err := run.prepare(ctx, *preflight); err != nil {
+		return commandError(stderr, err)
 	}
-	defer target.Close()
+	if err := run.open(ctx); err != nil {
+		return commandError(stderr, err)
+	}
 
 	cmpOpts := compare.Options{
 		Scope:   scope,
@@ -181,7 +189,7 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			fmt.Fprintf(stderr, "warning: %s\n", message)
 		}
 	}
-	report, err := compare.Run(ctx, source, target, cmpOpts)
+	report, err := compare.Run(ctx, run.source, run.target, cmpOpts)
 	var unknownKey *compare.UnknownKeyTableError
 	if errors.As(err, &unknownKey) {
 		return commandError(stderr, fmt.Errorf("--key: table %s is not in the source scope", unknownKey.Table))
@@ -190,8 +198,20 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return commandError(stderr, err)
 	}
 
-	if report.Summary.Tables == 0 && len(schemas)+len(tables) > 0 {
+	if *sequences {
+		list, summary, err := compare.Sequences(ctx, run.source, run.target, scope)
+		if err != nil {
+			return commandError(stderr, fmt.Errorf("--sequences: %w", err))
+		}
+		report.Sequences, report.SequenceSummary = list, &summary
+	}
+	if report.Summary.Tables+len(report.Sequences) == 0 && len(schemas)+len(tables) > 0 {
 		return commandError(stderr, errors.New("no table of either database matches the scope"))
+	}
+	if *recheck > 0 {
+		if err := run.recheck(ctx, *recheck, scope, &report); err != nil {
+			return commandError(stderr, err)
+		}
 	}
 	if *formatValue == "json" {
 		if err := encodeJSON(out, report); err != nil {
@@ -202,27 +222,146 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return commandError(stderr, err)
 		}
 	}
-	if !*noFail && report.Summary.HasDifferences() {
+	if !*noFail && report.HasDifferences() {
 		return 1
 	}
 	return 0
 }
 
+// compareRun holds the databases of a compare and their current snapshots.
+// Each database has a single connection, so the snapshots must be closed
+// before anything is read outside them.
+type compareRun struct {
+	sourceDB, targetDB *sql.DB
+	sideOpts           pgdb.SideOptions
+	source, target     *pgdb.Side
+	info               func(format string, args ...any) // nil with --quiet
+	wait               time.Duration                    // --wait-catchup
+	slots              []string                         // what to wait for
+}
+
+func (c *compareRun) printf(format string, args ...any) {
+	if c.info != nil {
+		c.info(format, args...)
+	}
+}
+
+// open takes a new snapshot of each side.
+func (c *compareRun) open(ctx context.Context) (err error) {
+	c.close()
+	if c.source, err = pgdb.OpenSide(ctx, c.sourceDB, c.sideOpts); err != nil {
+		return fmt.Errorf("source: %w", err)
+	}
+	if c.target, err = pgdb.OpenSide(ctx, c.targetDB, c.sideOpts); err != nil {
+		return fmt.Errorf("target: %w", err)
+	}
+	return nil
+}
+
+func (c *compareRun) close() {
+	if c.source != nil {
+		c.source.Close()
+	}
+	if c.target != nil {
+		c.target.Close()
+	}
+	c.source, c.target = nil, nil
+}
+
+// prepare does what --preflight and --wait-catchup ask for before the
+// comparison.
+func (c *compareRun) prepare(ctx context.Context, preflight bool) error {
+	if !preflight && c.wait == 0 {
+		return nil
+	}
+	if err := c.open(ctx); err != nil {
+		return err
+	}
+	if preflight {
+		p, err := compare.CheckPrerequisites(ctx, c.source, c.target)
+		if err != nil {
+			return fmt.Errorf("--preflight: %w", err)
+		}
+		var failed []string
+		for _, f := range p.Findings {
+			if f.Severity == compare.SeverityError {
+				failed = append(failed, f.Message)
+			} else {
+				c.printf("%s: %s", f.Severity, f.Message)
+			}
+		}
+		if len(failed) > 0 {
+			return fmt.Errorf("--preflight: %s", strings.Join(failed, "; "))
+		}
+	}
+	if c.wait == 0 {
+		return nil
+	}
+	var err error
+	if c.slots, err = compare.SubscriptionSlots(ctx, c.target); err != nil {
+		return fmt.Errorf("--wait-catchup: %w", err)
+	}
+	return c.waitForCatchup(ctx)
+}
+
+// waitForCatchup closes the snapshots and waits for the replica.
+func (c *compareRun) waitForCatchup(ctx context.Context) error {
+	c.close()
+	c.printf("waiting for the replica to catch up")
+	res, err := compare.WaitForCatchup(ctx, c.sourceDB, c.slots, c.wait, nil)
+	if err != nil {
+		return fmt.Errorf("--wait-catchup: %w", err)
+	}
+	if !res.CaughtUp {
+		return fmt.Errorf("--wait-catchup: the replica did not confirm %s within %s "+
+			"(an apply error or a disabled subscription stops it; see --preflight and its server log)", res.TargetLSN, c.wait)
+	}
+	return nil
+}
+
+// recheck compares the differing rows again in new snapshots, after delay
+// and, with --wait-catchup, once the replica has caught up again.
+func (c *compareRun) recheck(ctx context.Context, delay time.Duration, scope baseline.Scope, report *compare.Report) error {
+	c.close()
+	if report.Summary.Different > 0 {
+		c.printf("rechecking the differing rows in %s", delay)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+		if c.wait > 0 {
+			if err := c.waitForCatchup(ctx); err != nil {
+				return err
+			}
+		}
+		if err := c.open(ctx); err != nil {
+			return err
+		}
+	}
+	compare.RecheckReport(ctx, c.source, c.target, scope, report)
+	return nil
+}
+
 func writeCompareText(w io.Writer, r compare.Report, showOK bool) {
 	printed := false
 	for _, t := range r.Tables {
-		if t.Status == compare.Equal && !showOK {
+		if t.Status == compare.Equal && t.ResolvedRows == 0 && !showOK {
 			continue
 		}
 		printed = true
 		status := strings.ToUpper(t.Status)
 		name := t.Schema + "." + t.Name
+		resolved := ""
+		if t.ResolvedRows > 0 {
+			resolved = fmt.Sprintf(" resolved_rows=%d", t.ResolvedRows)
+		}
 		switch t.Status {
 		case compare.Equal:
-			fmt.Fprintf(w, "%-14s %s rows=%d\n", status, name, t.SourceRows)
+			fmt.Fprintf(w, "%-14s %s rows=%d%s\n", status, name, t.SourceRows, resolved)
 		case compare.Different:
-			fmt.Fprintf(w, "%-14s %s source_rows=%d target_rows=%d differing_buckets=%d/%d\n",
-				status, name, t.SourceRows, t.TargetRows, len(t.DifferingBuckets), t.Buckets)
+			fmt.Fprintf(w, "%-14s %s source_rows=%d target_rows=%d differing_buckets=%d/%d%s\n",
+				status, name, t.SourceRows, t.TargetRows, len(t.DifferingBuckets), t.Buckets, resolved)
 			if !t.RowsListed {
 				fmt.Fprintf(w, "  %d rows in the differing buckets; raise --max-rows to list them\n",
 					t.RowsInBuckets)
@@ -237,11 +376,40 @@ func writeCompareText(w io.Writer, r compare.Report, showOK bool) {
 			fmt.Fprintf(w, "%-14s %s\n", status, name)
 		}
 	}
+	for _, q := range r.Sequences {
+		if q.Status == compare.Equal && !showOK {
+			continue
+		}
+		printed = true
+		line := fmt.Sprintf("%-14s sequence %s.%s source_last_value=%s target_last_value=%s", strings.ToUpper(q.Status),
+			q.Schema, q.Name, lastValue(q.SourceLastValue), lastValue(q.TargetLastValue))
+		if q.Reason != "" {
+			line += fmt.Sprintf(" reason=%q", q.Reason)
+		}
+		fmt.Fprintln(w, line)
+	}
 	if !printed {
 		fmt.Fprintln(w, "no differences")
 	}
 	s := r.Summary
-	fmt.Fprintf(w, "tables=%d equal=%d different=%d only_in_source=%d only_in_target=%d schema_differs=%d errors=%d missing_rows=%d extra_rows=%d changed_rows=%d\n",
+	fmt.Fprintf(w, "tables=%d equal=%d different=%d only_in_source=%d only_in_target=%d schema_differs=%d errors=%d missing_rows=%d extra_rows=%d changed_rows=%d",
 		s.Tables, s.Equal, s.Different, s.OnlyInSource, s.OnlyInTarget, s.SchemaDiffers, s.Errors,
 		s.MissingRows, s.ExtraRows, s.ChangedRows)
+	if r.Rechecked {
+		fmt.Fprintf(w, " resolved_rows=%d", s.ResolvedRows)
+	}
+	fmt.Fprintln(w)
+	if q := r.SequenceSummary; q != nil {
+		fmt.Fprintf(w, "sequences=%d equal=%d different=%d only_in_source=%d only_in_target=%d errors=%d\n",
+			q.Sequences, q.Equal, q.Different, q.OnlyInSource, q.OnlyInTarget, q.Errors)
+	}
+}
+
+// lastValue formats the last value of a sequence, a dash when it is unknown
+// (never used, not readable, or the side has no such sequence).
+func lastValue(v *int64) string {
+	if v == nil {
+		return "-"
+	}
+	return strconv.FormatInt(*v, 10)
 }

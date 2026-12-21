@@ -6,9 +6,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/compare"
 )
 
-func findingsOf(out prerequisitesOut) map[string]string {
+func findingsOf(out compare.Prerequisites) map[string]string {
 	m := map[string]string{}
 	for _, f := range out.Findings {
 		m[f.Check] = f.Severity
@@ -19,7 +21,7 @@ func findingsOf(out prerequisitesOut) map[string]string {
 func TestIntegrationMCPPrerequisitesNoReplica(t *testing.T) {
 	d := newTestDatabases(t)
 	cs := d.connect(t, Config{}, nil)
-	var out prerequisitesOut
+	var out compare.Prerequisites
 	if e := call(t, cs, tool("check_prerequisites", nil), &out); e != "" {
 		t.Fatal(e)
 	}
@@ -77,12 +79,12 @@ func TestIntegrationMCPLogicalReplica(t *testing.T) {
 	})
 
 	cs := d.connect(t, Config{}, nil)
-	var out prerequisitesOut
+	var out compare.Prerequisites
 	// The initial copy runs in the background: until it is done the table is
 	// reported as not ready.
 	deadline := time.Now().Add(60 * time.Second)
 	for {
-		out = prerequisitesOut{}
+		out = compare.Prerequisites{}
 		if e := call(t, cs, tool("check_prerequisites", nil), &out); e != "" {
 			t.Fatal(e)
 		}
@@ -120,16 +122,16 @@ func TestIntegrationMCPLogicalReplica(t *testing.T) {
 	// A disabled subscription: an error finding, and the wait times out.
 	d.exec(t, d.tgt, "ALTER SUBSCRIPTION "+name+" DISABLE")
 	d.exec(t, d.src, "INSERT INTO $S.t VALUES (1001, 'late')")
-	out = prerequisitesOut{}
+	out = compare.Prerequisites{}
 	if e := call(t, cs, tool("check_prerequisites", nil), &out); e != "" {
 		t.Fatal(e)
 	}
 	if out.OK || findingsOf(out)["subscription_disabled"] != "error" {
 		t.Fatalf("disabled: %+v", out)
 	}
-	old := catchupPoll
-	catchupPoll = 50 * time.Millisecond
-	defer func() { catchupPoll = old }()
+	old := compare.CatchupPoll
+	compare.CatchupPoll = 50 * time.Millisecond
+	defer func() { compare.CatchupPoll = old }()
 	wait = catchupOut{}
 	if e := call(t, cs, tool("wait_for_catchup", map[string]any{"slots": []string{name}, "timeout_seconds": 1}), &wait); e != "" {
 		t.Fatal(e)
@@ -140,7 +142,7 @@ func TestIntegrationMCPLogicalReplica(t *testing.T) {
 
 	if version >= 150000 {
 		d.exec(t, d.src, "ALTER PUBLICATION "+name+" SET TABLE $S.t WHERE (id > 10)")
-		out = prerequisitesOut{}
+		out = compare.Prerequisites{}
 		if e := call(t, cs, tool("check_prerequisites", nil), &out); e != "" {
 			t.Fatal(e)
 		}
@@ -176,7 +178,7 @@ func TestIntegrationMCPCompareSequences(t *testing.T) {
 	if e := call(t, cs, tool("compare_sequences", nil), &out); e != "" {
 		t.Fatal(e)
 	}
-	want := sequenceSummary{Sequences: 5, Equal: 3, Different: 1, OnlyInSource: 1}
+	want := compare.SequenceSummary{Sequences: 5, Equal: 3, Different: 1, OnlyInSource: 1}
 	if out.Summary != want {
 		t.Fatalf("summary %+v, want %+v (%+v)", out.Summary, want, out.Sequences)
 	}

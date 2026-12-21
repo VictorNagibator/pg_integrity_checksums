@@ -28,6 +28,7 @@ func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	showOK := fs.Bool("show-ok", false, "include unchanged objects")
 	allowVersion := fs.Bool("allow-version-mismatch", false, "allow a different PostgreSQL major")
 	changedSince := fs.Bool("changed-since", false, "reuse unchanged objects from the baseline (logical only; heuristic)")
+	keyFile := fs.String("key-file", "", keyFileUsage)
 	workers := fs.Int("workers", 0, "pg_integrity_checksums.workers")
 	timeout := fs.Duration("timeout", 0, "statement timeout")
 	quiet := fs.Bool("quiet", false, "suppress progress")
@@ -95,6 +96,10 @@ func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return commandError(stderr, errors.New("--workers, --timeout and --connect-timeout must be >= 0"))
 	}
 
+	key, err := signingKey(*keyFile, set["key-file"], profilePath(base, profile.KeyFile))
+	if err != nil {
+		return commandError(stderr, err)
+	}
 	if sameFilePath(*outputPath, *baselinePath) {
 		return commandError(stderr, errors.New("--output must not overwrite the baseline file"))
 	}
@@ -104,7 +109,7 @@ func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	defer closeOutput()
 
-	oldB, err := baseline.Load(*baselinePath)
+	oldB, err := loadBaseline(*baselinePath, key, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: invalid baseline: %v\n", err)
 		return 3

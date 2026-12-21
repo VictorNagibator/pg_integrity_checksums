@@ -147,6 +147,9 @@ type Baseline struct {
 
 	Scope   Scope    `json:"scope"`
 	Objects []Object `json:"objects"`
+
+	// Signature is set by SaveSigned; see signature.go.
+	Signature string `json:"signature,omitempty"`
 }
 
 // NewScope returns the default discovery scope: every non-system schema,
@@ -380,6 +383,12 @@ func (b *Baseline) Validate() error {
 // Load reads a baseline from a file, gzip-compressed file or stdin ("-").
 // The file is parsed first and validated before any database work starts.
 func Load(path string) (*Baseline, error) {
+	return LoadSigned(path, nil)
+}
+
+// LoadSigned is Load that, given a key, accepts only a baseline signed with it.
+// Without a key a signature is not checked.
+func LoadSigned(path string, key []byte) (*Baseline, error) {
 	var r io.Reader
 	if path == "-" {
 		r = os.Stdin
@@ -402,12 +411,23 @@ func Load(path string) (*Baseline, error) {
 	}
 
 	dec := json.NewDecoder(r)
-	var b Baseline
-	if err := dec.Decode(&b); err != nil {
+	var data json.RawMessage
+	if err := dec.Decode(&data); err != nil {
 		return nil, fmt.Errorf("parse baseline: %w", err)
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, errors.New("parse baseline: unexpected data after the JSON document")
+	}
+	if key != nil {
+		signed, err := checkSignature(data, key)
+		if err != nil {
+			return nil, err
+		}
+		data = signed
+	}
+	var b Baseline
+	if err := json.Unmarshal(data, &b); err != nil {
+		return nil, fmt.Errorf("parse baseline: %w", err)
 	}
 	b.Scope = normalizeScope(b.Scope)
 	if err := b.Validate(); err != nil {
@@ -421,8 +441,19 @@ func Load(path string) (*Baseline, error) {
 // failed capture or update therefore cannot leave a half-written baseline.
 // Path "-" writes to stdout for pipelines.
 func Save(path string, b *Baseline, stdout io.Writer) error {
+	return SaveSigned(path, b, stdout, nil)
+}
+
+// SaveSigned is Save that, given a key, signs the baseline with it.
+func SaveSigned(path string, b *Baseline, stdout io.Writer, key []byte) error {
 	b.Scope = normalizeScope(b.Scope)
 	b.Finalize()
+	b.Signature = ""
+	if key != nil {
+		if err := b.sign(key); err != nil {
+			return err
+		}
+	}
 	data, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
 		return err

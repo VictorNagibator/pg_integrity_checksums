@@ -16,10 +16,12 @@ func runShow(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	_ = ctx
 	fs := newFlagSet("show", stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: pg_integrity_checksums show [--format text|json] [--objects] FILE")
+		fmt.Fprintln(stderr, "usage: pg_integrity_checksums show [--format text|json] [--objects] [--key-file FILE] FILE")
 	}
 	formatValue := "text"
 	outputPath := "-"
+	keyFile := ""
+	keyFileGiven := false
 	showObjects := false
 	files := make([]string, 0, 1)
 
@@ -45,6 +47,14 @@ func runShow(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			outputPath = args[i]
 		case strings.HasPrefix(a, "--output="):
 			outputPath = strings.TrimPrefix(a, "--output=")
+		case a == "--key-file":
+			i++
+			if i >= len(args) {
+				return commandError(stderr, errors.New("--key-file requires a value"))
+			}
+			keyFile, keyFileGiven = args[i], true
+		case strings.HasPrefix(a, "--key-file="):
+			keyFile, keyFileGiven = strings.TrimPrefix(a, "--key-file="), true
 		case a == "--objects":
 			showObjects = true
 		case a == "--":
@@ -68,6 +78,10 @@ func runShow(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if format == "junit" {
 		return commandError(stderr, errors.New("show does not support --format junit"))
 	}
+	key, err := signingKey(keyFile, keyFileGiven, "")
+	if err != nil {
+		return commandError(stderr, err)
+	}
 	if sameFilePath(outputPath, files[0]) {
 		return commandError(stderr, errors.New("--output must not overwrite the baseline input"))
 	}
@@ -77,7 +91,7 @@ func runShow(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	defer closeOutput()
 	stdout = out
-	b, err := baseline.Load(files[0])
+	b, err := loadBaseline(files[0], key, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: invalid baseline: %v\n", err)
 		return 3
@@ -88,14 +102,14 @@ func runShow(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	if err := writeText(stdout, func(w io.Writer) { writeShowText(w, b, showObjects) }); err != nil {
+	if err := writeText(stdout, func(w io.Writer) { writeShowText(w, b, showObjects, key != nil) }); err != nil {
 		return commandError(stderr, err)
 	}
 	return 0
 }
 
 // writeShowText prints the metadata of a baseline and, optionally, its objects.
-func writeShowText(w io.Writer, b *baseline.Baseline, showObjects bool) {
+func writeShowText(w io.Writer, b *baseline.Baseline, showObjects, signatureChecked bool) {
 	ok, skipped := 0, 0
 	for _, o := range b.Objects {
 		if o.Status == baseline.StatusOK {
@@ -107,6 +121,11 @@ func writeShowText(w io.Writer, b *baseline.Baseline, showObjects bool) {
 	fmt.Fprintf(w, "format: %s\n", b.Format)
 	if b.BaselineID != "" {
 		fmt.Fprintf(w, "baseline_id: %s\n", b.BaselineID)
+	}
+	if signatureChecked {
+		fmt.Fprintln(w, "signature: valid")
+	} else if b.Signature != "" {
+		fmt.Fprintln(w, "signature: not checked")
 	}
 	fmt.Fprintf(w, "created_at: %s\n", b.CreatedAt)
 	fmt.Fprintf(w, "kind: %s\n", b.Kind)

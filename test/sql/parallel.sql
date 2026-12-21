@@ -266,6 +266,47 @@ DROP FUNCTION test_parallel_rows();
 DROP FUNCTION test_parallel_blocks();
 DROP TABLE test_parallel_part;
 
+-- Test L: a database scan splits the blocks of a large table and of its
+-- indexes between the workers instead of giving them to one participant.
+-- The checksums are those of a serial scan.
+CREATE TABLE test_parallel_large (id integer, data text) WITH (fillfactor = 10);
+INSERT INTO test_parallel_large
+    SELECT i, repeat('x', 700) || i FROM generate_series(1, 5000) i;
+CREATE INDEX test_parallel_large_idx ON test_parallel_large (id);
+SELECT pg_relation_size('test_parallel_large') >= 4096 * 8192 AS is_large;
+
+CREATE FUNCTION test_parallel_database() RETURNS TABLE(
+    kind text, algo text, rel regclass, checksum bytea, status text)
+LANGUAGE sql AS $$
+    SELECT 'logical', a, x.relid, x.checksum, x.status
+    FROM unnest(ARRAY['fnv32', 'xxh3']) a,
+         pg_database_logical_checksums(relations => ARRAY['test_parallel_large',
+             'test_parallel_large_idx', 'test_parallel', 'idx_test_parallel_group']::regclass[],
+             algorithm => a) x
+    UNION ALL
+    SELECT 'physical', a, x.relid, x.checksum, x.status
+    FROM unnest(ARRAY['fnv32', 'xxh3']) a,
+         pg_database_physical_checksums(relations => ARRAY['test_parallel_large',
+             'test_parallel_large_idx', 'test_parallel', 'idx_test_parallel_group']::regclass[],
+             algorithm => a) x
+$$;
+SET pg_integrity_checksums.workers = 0;
+CREATE TEMP TABLE test_parallel_database_serial AS SELECT * FROM test_parallel_database();
+SELECT pg_database_logical_checksum() AS logical, pg_database_physical_checksum() AS physical \gset serial_
+SET pg_integrity_checksums.workers = 4;
+CREATE TEMP TABLE test_parallel_database_par AS SELECT * FROM test_parallel_database();
+SELECT pg_database_logical_checksum() = :serial_logical AS logical_equal,
+       pg_database_physical_checksum() = :serial_physical AS physical_equal;
+RESET pg_integrity_checksums.workers;
+SELECT count(*) AS relations,
+       count(*) FILTER (WHERE s.status = 'ok') AS ok,
+       count(*) FILTER (WHERE s IS DISTINCT FROM p) AS differing
+FROM test_parallel_database_serial s
+FULL JOIN test_parallel_database_par p USING (kind, algo, rel);
+DROP TABLE test_parallel_database_serial, test_parallel_database_par;
+DROP FUNCTION test_parallel_database();
+DROP TABLE test_parallel_large;
+
 -- Temporary relations cannot be read by parallel workers: they are scanned
 -- serially, whatever the worker setting.
 CREATE TEMP TABLE test_parallel_temp AS

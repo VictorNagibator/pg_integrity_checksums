@@ -72,6 +72,7 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	timeout := fs.Duration("timeout", 0, "statement timeout")
 	formatValue := fs.String("format", "text", "text, json or junit")
 	outputPath := fs.String("output", "-", "report file, or - for stdout")
+	metricsPath := fs.String("metrics-file", "", "write the result as Prometheus metrics to this .prom file (node_exporter textfile collector)")
 	showOK := fs.Bool("show-ok", false, "include equal tables in the text report")
 	noFail := fs.Bool("no-fail", false, "exit 0 even when the databases differ")
 	quiet := fs.Bool("quiet", false, "suppress progress")
@@ -145,6 +146,10 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		Tables:         tables,
 		ExcludeTables:  excludeTables,
 		IncludeSystem:  *includeSystem,
+	}
+	metrics, err := newMetricsFile(*metricsPath, "compare", *outputPath)
+	if err != nil {
+		return commandError(stderr, err)
 	}
 	// Opened first, so that a bad path fails before a long comparison.
 	out, closeOutput, err := outputWriter(stdout, *outputPath)
@@ -230,6 +235,9 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	if recheckErr != nil {
 		return commandError(stderr, fmt.Errorf("--recheck: %w; the report is that of the first comparison", recheckErr))
+	}
+	if err := metrics.compare(*profileName, report, report.HasDifferences()); err != nil {
+		return commandError(stderr, err)
 	}
 	if !*noFail && report.HasDifferences() {
 		return 1

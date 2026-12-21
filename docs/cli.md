@@ -289,6 +289,7 @@ Options:
 | `--application-name` | | Value for `pg_stat_activity.application_name` |
 | `--format` | `text` | `text`, `json` or `junit` |
 | `--output` | `-` | Report file; `-` means stdout |
+| `--metrics-file` | | Also write [Prometheus metrics](#prometheus-metrics) to this `.prom` file |
 | `--fail-on` | `any` | `changed`, `schema-changed`, `new`, `missing`, `any`, `none` |
 | `--show-ok` | false | Include unchanged objects in text output |
 | `--allow-version-mismatch` | false | Allow a different PostgreSQL major |
@@ -399,7 +400,8 @@ pg_integrity_checksums compare --source "$PRIMARY_URL" --target "$REPLICA_URL" \
   apply to both connections.
 
 `--format` accepts `text`, `json` or `junit` (one test case per table and
-compared sequence); `--show-ok` lists equal tables in the text report.  Exit
+compared sequence); `--show-ok` lists equal tables in the text report, and
+`--metrics-file` also writes [Prometheus metrics](#prometheus-metrics).  Exit
 code is `1` when anything differs (including tables only on one side, schema
 differences, sequences and per-table errors) unless `--no-fail` is
 given, `0` when the databases match and `2` for operational errors.
@@ -539,9 +541,9 @@ docker run --rm -e DATABASE_URL -v "$PWD:/work" -w /work pgics-cli verify --base
 
 ### GitHub Action
 
-The composite action in `cli/action.yml` builds the CLI from the referenced
-tag and runs `verify`.  The job needs a reachable database with the extension
-(for example a service container) and Go is set up by the action itself:
+The composite action in `cli/action.yml` runs `verify`, or `compare` on two
+databases.  The job needs a reachable database with the extension (for example
+a service container):
 
 ```yaml
 - uses: VictorNagibator/pg_integrity_checksums/cli@cli-v0.8.1
@@ -553,18 +555,43 @@ tag and runs `verify`.  The job needs a reachable database with the extension
     output: pgics-report.xml
 ```
 
+Two databases, for example a primary and its logical replica:
+
+```yaml
+- uses: VictorNagibator/pg_integrity_checksums/cli@main
+  with:
+    command: compare
+    source: ${{ secrets.PRIMARY_URL }}
+    target: ${{ secrets.REPLICA_URL }}
+    args: |
+      --schema
+      public
+```
+
 | Input | Default | Meaning |
 |---|---|---|
-| `baseline` | (required) | Path to the JSON baseline |
-| `dsn` | `DATABASE_URL` from the environment | Connection string |
+| `command` | `verify` | `verify` or `compare` |
+| `baseline` | | `verify` (required): path to the JSON baseline |
+| `dsn` | `DATABASE_URL` from the environment | `verify`: connection string |
+| `source`, `target` | | `compare` (required): connection strings |
 | `format` | `json` | Report format: `text`, `json` or `junit` |
-| `fail_on` | `any` | What fails the step: `changed`, `schema-changed`, `new`, `missing`, `any` or `none` |
-| `changed_since` | `false` | `true` passes `--changed-since` |
+| `fail_on` | `any` | What fails the step.  `verify`: `changed`, `schema-changed`, `new`, `missing`, `any` or `none`; `compare`: `any` or `none` |
+| `changed_since` | `false` | `verify`: `true` passes `--changed-since` |
 | `output` | (stdout) | Write the report to this file |
 | `quiet` | `true` | Suppress progress output |
+| `args` | | More arguments of the command, one per line |
+| `version` | see below | CLI release to use, such as `0.8.1`, or `source` |
 
-The step fails with the CLI's [exit code](#exit-codes).  Pin the action to a
-release tag; `main` may contain unreleased changes.
+The step fails with the CLI's [exit code](#exit-codes).
+
+The inputs `command`, `source`, `target`, `args` and `version` are in releases
+after 0.8.1.  Pinned to such a release tag, the action downloads the binary of
+that release and checks its Sigstore signature and checksum.  Otherwise
+(another ref, a fork, a runner without a release binary) it builds the CLI from
+its own source, which takes longer and needs access to the Go module proxy.
+`version` overrides the choice; with the action pinned to a commit it avoids
+the build.  Pin the action to a release tag or a commit; `main` may contain
+unreleased changes.
 
 ### Example: verify a restored backup
 
@@ -654,6 +681,48 @@ pg_integrity_checksums capture --db "postgresql://standby/app" \
   --hash fnv64 --output backup/app.baseline.json
 psql -h standby -d app -c "SELECT pg_wal_replay_resume()"
 ```
+
+## Prometheus metrics
+
+`verify` and `compare` run on a schedule can report to Prometheus through the
+[textfile collector](https://github.com/prometheus/node_exporter#textfile-collector)
+of node_exporter: `--metrics-file` writes the result to a `.prom` file in the
+collector's directory, next to the usual report.
+
+```bash
+pg_integrity_checksums verify --profile prod --quiet \
+  --metrics-file /var/lib/node_exporter/textfile/pgics_prod.prom
+```
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `pg_integrity_checksums_verify_objects` | `status` | Objects by status: `ok`, `changed`, `schema_changed`, `new`, `missing`, `skipped` |
+| `pg_integrity_checksums_compare_tables` | `status` | Tables by status: `equal`, `different`, `only_in_source`, `only_in_target`, `schema_differs`, `error` |
+| `pg_integrity_checksums_compare_differing_rows` | `kind` | Listed differing rows: `missing`, `extra`, `changed`; without those of tables over `--max-rows` |
+| `pg_integrity_checksums_compare_sequences` | `status` | With `--sequences`: sequences by status |
+| `pg_integrity_checksums_{verify,compare}_failed` | | `1` when differences were found (for `verify`, those chosen by `--fail-on`), also with `compare --no-fail` |
+| `pg_integrity_checksums_{verify,compare}_duration_seconds` | | How long the run took |
+| `pg_integrity_checksums_{verify,compare}_last_run_timestamp_seconds` | | When it ended |
+
+All of them also have the label `profile` (from `--profile` or
+`PGICS_PROFILE`, empty without one) and, for `verify`, `baseline` (the file
+name), `database` (the verified one) and `kind`, or, for `compare`, `source_database` and
+`target_database`.  The collector rejects two files with the same metric and
+labels, so give runs that share a database name different profiles.
+
+A run that ends with an operational error or an invalid baseline (exit codes
+`2` and `3`) does not touch the file.  Alert on its age too, or a check that
+stopped working looks like a clean one:
+
+```yaml
+- alert: DatabaseChecksumsDiffer
+  expr: pg_integrity_checksums_verify_failed == 1
+- alert: DatabaseChecksumsNotVerified
+  expr: time() - pg_integrity_checksums_verify_last_run_timestamp_seconds > 2 * 86400
+```
+
+An alert on the age does not fire when the file was never written; add
+`absent()` for a check that must exist.
 
 ## Exit codes
 

@@ -1,16 +1,29 @@
-name: pg_integrity_checksums verify
-description: Build the CLI and verify a baseline against PostgreSQL
+name: pg_integrity_checksums
+description: Verify a PostgreSQL database against a baseline, or compare two databases
 author: VictorNagibator
 branding:
   icon: shield
   color: blue
 
 inputs:
+  command:
+    description: verify or compare
+    required: false
+    default: verify
   baseline:
-    description: Path to the JSON baseline
-    required: true
+    description: "verify: path to the JSON baseline (required)"
+    required: false
+    default: ""
   dsn:
-    description: PostgreSQL connection string (defaults to DATABASE_URL)
+    description: "verify: PostgreSQL connection string (defaults to DATABASE_URL)"
+    required: false
+    default: ""
+  source:
+    description: "compare: connection string of the source database"
+    required: false
+    default: ""
+  target:
+    description: "compare: connection string of the target database"
     required: false
     default: ""
   format:
@@ -18,11 +31,11 @@ inputs:
     required: false
     default: json
   fail_on:
-    description: changed, schema-changed, new, missing, any or none
+    description: "verify: changed, schema-changed, new, missing, any or none; compare: any or none"
     required: false
     default: any
   changed_since:
-    description: Reuse unchanged logical objects
+    description: "verify: reuse unchanged logical objects"
     required: false
     default: "false"
   output:
@@ -34,33 +47,68 @@ inputs:
     required: false
     default: "true"
 
+  args:
+    description: More arguments of the command, one per line
+    required: false
+    default: ""
+  version:
+    description: >-
+      CLI release to download, or source to build the CLI from the action's
+      code (default: the release the action is pinned to, else source)
+    required: false
+    default: ""
+
 runs:
   using: composite
   steps:
+    - name: Choose the CLI
+      id: resolve
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+        ACTION_REPOSITORY: ${{ github.action_repository }}
+      run: '"$GITHUB_ACTION_PATH/action.sh" resolve'
+
+    - name: Install cosign
+      if: steps.resolve.outputs.tag != ''
+      uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+    - name: Download the release binary
+      if: steps.resolve.outputs.tag != ''
+      shell: bash
+      env:
+        TAG: ${{ steps.resolve.outputs.tag }}
+        EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
+      run: '"$GITHUB_ACTION_PATH/action.sh" download'
+
     - name: Set up Go
+      if: steps.resolve.outputs.tag == ''
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: ${{ github.action_path }}/go.mod
         cache-dependency-path: ${{ github.action_path }}/go.sum
 
-    - name: Build and verify
+    - name: Build the CLI
+      if: steps.resolve.outputs.tag == ''
       shell: bash
       env:
+        EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
+      run: '"$GITHUB_ACTION_PATH/action.sh" build'
+
+    - name: Run
+      shell: bash
+      env:
+        EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
+        INPUT_COMMAND: ${{ inputs.command }}
         INPUT_BASELINE: ${{ inputs.baseline }}
         INPUT_DSN: ${{ inputs.dsn }}
+        INPUT_SOURCE: ${{ inputs.source }}
+        INPUT_TARGET: ${{ inputs.target }}
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_FAIL_ON: ${{ inputs.fail_on }}
         INPUT_CHANGED_SINCE: ${{ inputs.changed_since }}
         INPUT_OUTPUT: ${{ inputs.output }}
         INPUT_QUIET: ${{ inputs.quiet }}
-      run: |
-        set -euo pipefail
-        bin="$RUNNER_TEMP/pg_integrity_checksums"
-        (cd "$GITHUB_ACTION_PATH" && go build -trimpath -o "$bin" ./cmd/pg_integrity_checksums)
-
-        set -- verify --baseline "$INPUT_BASELINE" --format "$INPUT_FORMAT" --fail-on "$INPUT_FAIL_ON"
-        if [ -n "$INPUT_DSN" ]; then set -- "$@" --dsn "$INPUT_DSN"; fi
-        if [ "$INPUT_CHANGED_SINCE" = "true" ]; then set -- "$@" --changed-since; fi
-        if [ -n "$INPUT_OUTPUT" ]; then set -- "$@" --output "$INPUT_OUTPUT"; fi
-        if [ "$INPUT_QUIET" = "true" ]; then set -- "$@" --quiet; fi
-        "$bin" "$@"
+        INPUT_ARGS: ${{ inputs.args }}
+      run: '"$GITHUB_ACTION_PATH/action.sh" run'

@@ -567,6 +567,39 @@ logical_row_hasher_init(LogicalRowHasher *hasher, Relation rel,
 }
 
 /*
+ * logical_row_hasher_limit_virtual - compute only some virtual columns
+ *
+ * "needed" has one element per attribute.  A caller that reads only some
+ * columns calls this after logical_row_hasher_init(), so that a column it
+ * does not read costs nothing and cannot fail: its expression may raise an
+ * error for rows that a query on the other columns reads.  The value of a
+ * virtual column that is not needed is NULL after logical_row_deform().
+ */
+void
+logical_row_hasher_limit_virtual(LogicalRowHasher *hasher, const bool *needed)
+{
+#if PG_VERSION_NUM >= 180000
+    VirtualColumns *vc = hasher->virtcols;
+    int         n = 0;
+    int         i;
+
+    if (vc == NULL)
+        return;
+
+    for (i = 0; i < vc->ncols; i++)
+    {
+        if (!needed[vc->attidx[i]])
+            continue;
+
+        vc->attidx[n] = vc->attidx[i];
+        vc->exprs[n] = vc->exprs[i];
+        n++;
+    }
+    vc->ncols = n;
+#endif
+}
+
+/*
  * logical_columns_same_order - do both descriptors list the same live columns
  *
  * True when the non-dropped columns of tupdesc have the names of order_desc

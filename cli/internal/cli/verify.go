@@ -24,6 +24,7 @@ func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	baselinePath := fs.String("baseline", "", "baseline file")
 	formatValue := fs.String("format", "text", "text, json or junit")
 	outputPath := fs.String("output", "-", "report file, or - for stdout")
+	metricsPath := fs.String("metrics-file", "", "write the result as Prometheus metrics to this .prom file (node_exporter textfile collector)")
 	failOnValue := fs.String("fail-on", "any", "changed, schema-changed, new, missing, any or none")
 	showOK := fs.Bool("show-ok", false, "include unchanged objects")
 	allowVersion := fs.Bool("allow-version-mismatch", false, "allow a different PostgreSQL major")
@@ -102,6 +103,10 @@ func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	if sameFilePath(*outputPath, *baselinePath) {
 		return commandError(stderr, errors.New("--output must not overwrite the baseline file"))
+	}
+	metrics, err := newMetricsFile(*metricsPath, "verify", *baselinePath, *outputPath)
+	if err != nil {
+		return commandError(stderr, err)
 	}
 	out, closeOutput, err := outputWriter(stdout, *outputPath)
 	if err != nil {
@@ -192,7 +197,11 @@ func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		}
 	}
 
-	if baseline.FailOn(summary, failOn) {
+	failed := baseline.FailOn(summary, failOn)
+	if err := metrics.verify(*profileName, *baselinePath, curB, summary, failed); err != nil {
+		return commandError(stderr, err)
+	}
+	if failed {
 		return 1
 	}
 	return 0

@@ -125,19 +125,13 @@ jobs:
           format: json
           fail_on: any
 
-      # Downloads and checks the signature of a published release.
-      - name: Run composite action with a release binary
+      # Downloads a published release and checks its signature.  Not verify:
+      # an older CLI does not read a baseline of this one.
+      - name: Run composite action with a release binary to compare
         if: matrix.pg == 16
         uses: ./cli
         with:
           version: 0.8.1
-          baseline: /tmp/action-baseline.json
-          dsn: host=127.0.0.1 port=5433 user=postgres dbname=cli_test sslmode=disable
-
-      - name: Run composite action to compare two databases
-        if: matrix.pg == 16
-        uses: ./cli
-        with:
           command: compare
           source: host=127.0.0.1 port=5433 user=postgres dbname=cli_test sslmode=disable
           target: host=127.0.0.1 port=5433 user=postgres dbname=cli_test sslmode=disable

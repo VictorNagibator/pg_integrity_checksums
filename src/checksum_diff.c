@@ -15,6 +15,9 @@
  *  - pg_table_row_checksums() returns the key, key hash and row checksum of
  *    every row in the selected buckets, so the rows of a differing bucket
  *    can be compared one by one.
+ *  - pg_table_columns_checksum() is one bucket over chosen columns: the
+ *    checksum of a table without the columns that may differ.  The two
+ *    functions above take the same list.
  *  - pg_table_block_checksums() returns one logical checksum per range of
  *    heap blocks.  Block numbers are only comparable between a primary and
  *    its physical standbys, where the same rows sit at the same TIDs.
@@ -85,6 +88,10 @@ typedef enum DiffMode
  * The key is a list of column names, resolved again in every leaf partition
  * (whose attribute numbers may differ from the queried table's).  nkeys is 0
  * when the whole row is the key.
+ *
+ * "columns" lists the hashed columns in the order they are hashed, resolved
+ * the same way; ncolumns is 0 to hash every column in table order.  The
+ * whole-row key is then made of those columns too.
  */
 typedef struct DiffScanState
 {
@@ -94,6 +101,9 @@ typedef struct DiffScanState
 
     int         nkeys;
     char      **keynames;
+
+    int         ncolumns;
+    char      **columns;
 
     /* Per leaf relation, set up by diff_scan_relation(). */
     LogicalRowHasher hasher;
@@ -265,6 +275,58 @@ diff_primary_key(Relation rel)
 }
 
 /*
+ * diff_column_names - read an array of distinct column names of a table
+ *
+ * "what" names an element in error messages.  Sets *n and returns the names
+ * in array order.
+ */
+static char **
+diff_column_names(Relation rel, ArrayType *arr, const char *what, int *n)
+{
+    TupleDesc   tupdesc = RelationGetDescr(rel);
+    Datum      *elems;
+    bool       *elemnulls;
+    char      **names;
+    int         i;
+    int         j;
+
+    if (ARR_NDIM(arr) > 1)
+        ereport(ERROR,
+                (errcode(ERRCODE_ARRAY_SUBSCRIPT_ERROR),
+                 errmsg("%ss must be a one-dimensional array", what)));
+
+    deconstruct_array(arr, TEXTOID, -1, false, 'i', &elems, &elemnulls, n);
+    names = palloc(sizeof(char *) * Max(*n, 1));
+
+    for (i = 0; i < *n; i++)
+    {
+        if (elemnulls[i])
+            ereport(ERROR,
+                    (errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED),
+                     errmsg("%s names must not be NULL", what)));
+
+        names[i] = TextDatumGetCString(elems[i]);
+
+        if (diff_find_column(tupdesc, names[i]) < 0)
+            ereport(ERROR,
+                    (errcode(ERRCODE_UNDEFINED_COLUMN),
+                     errmsg("column \"%s\" of relation \"%s\" does not exist",
+                            names[i], RelationGetRelationName(rel))));
+
+        for (j = 0; j < i; j++)
+        {
+            if (strcmp(names[j], names[i]) == 0)
+                ereport(ERROR,
+                        (errcode(ERRCODE_DUPLICATE_COLUMN),
+                         errmsg("%s \"%s\" specified more than once",
+                                what, names[i])));
+        }
+    }
+
+    return names;
+}
+
+/*
  * diff_resolve_key - work out the key columns of the queried table
  *
  * A NULL key_columns argument selects the primary key, or the whole row when
@@ -273,64 +335,58 @@ diff_primary_key(Relation rel)
 static void
 diff_resolve_key(Relation rel, ArrayType *key_columns, DiffScanState *state)
 {
-    TupleDesc   tupdesc = RelationGetDescr(rel);
-    List       *names = NIL;
+    List       *names;
     ListCell   *lc;
-    int         k;
+    int         k = 0;
 
-    if (key_columns == NULL)
-        names = diff_primary_key(rel);
-    else
+    if (key_columns != NULL)
     {
-        Datum      *elems;
-        bool       *elemnulls;
-        int         nelems;
-        int         i;
-
-        if (ARR_NDIM(key_columns) > 1)
-            ereport(ERROR,
-                    (errcode(ERRCODE_ARRAY_SUBSCRIPT_ERROR),
-                     errmsg("key columns must be a one-dimensional array")));
-
-        deconstruct_array(key_columns, TEXTOID, -1, false, 'i',
-                          &elems, &elemnulls, &nelems);
-
-        for (i = 0; i < nelems; i++)
-        {
-            char       *name;
-
-            if (elemnulls[i])
-                ereport(ERROR,
-                        (errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED),
-                         errmsg("key column names must not be NULL")));
-
-            name = TextDatumGetCString(elems[i]);
-
-            if (diff_find_column(tupdesc, name) < 0)
-                ereport(ERROR,
-                        (errcode(ERRCODE_UNDEFINED_COLUMN),
-                         errmsg("column \"%s\" of relation \"%s\" does not exist",
-                                name, RelationGetRelationName(rel))));
-
-            foreach(lc, names)
-            {
-                if (strcmp((char *) lfirst(lc), name) == 0)
-                    ereport(ERROR,
-                            (errcode(ERRCODE_DUPLICATE_COLUMN),
-                             errmsg("key column \"%s\" specified more than once",
-                                    name)));
-            }
-
-            names = lappend(names, name);
-        }
+        state->keynames = diff_column_names(rel, key_columns, "key column",
+                                            &state->nkeys);
+        return;
     }
 
+    names = diff_primary_key(rel);
     state->nkeys = list_length(names);
     state->keynames = palloc(sizeof(char *) * Max(state->nkeys, 1));
-    k = 0;
     foreach(lc, names)
         state->keynames[k++] = (char *) lfirst(lc);
     list_free(names);
+}
+
+/*
+ * diff_resolve_columns - work out the hashed columns of the queried table
+ *
+ * A NULL argument selects every column.  An empty array is an error: every
+ * row would have the same checksum, and tables that differ would look equal.
+ */
+static void
+diff_resolve_columns(Relation rel, ArrayType *columns, DiffScanState *state)
+{
+    if (columns == NULL)
+        return;
+
+    state->columns = diff_column_names(rel, columns, "column",
+                                       &state->ncolumns);
+    if (state->ncolumns == 0)
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                 errmsg("list of columns must not be empty")));
+}
+
+/*
+ * diff_columns_arg - the optional "columns" argument, or NULL
+ *
+ * The SQL functions of versions before 2.11.0 do not pass it: they call this
+ * library until ALTER EXTENSION UPDATE is run.
+ */
+static ArrayType *
+diff_columns_arg(FunctionCallInfo fcinfo, int argno)
+{
+    if (PG_NARGS() <= argno || PG_ARGISNULL(argno))
+        return NULL;
+
+    return PG_GETARG_ARRAYTYPE_P(argno);
 }
 
 /*
@@ -344,20 +400,22 @@ static void
 diff_init_key_output(Relation rel, DiffScanState *state)
 {
     TupleDesc   tupdesc = RelationGetDescr(rel);
+    char      **names = state->nkeys > 0 ? state->keynames : state->columns;
+    int         nnames = state->nkeys > 0 ? state->nkeys : state->ncolumns;
     int         k;
 
     state->keyout = palloc(sizeof(FmgrInfo) * Max(tupdesc->natts, 1));
     state->nkeyout = 0;
 
-    for (k = 0; k < (state->nkeys > 0 ? state->nkeys : tupdesc->natts); k++)
+    for (k = 0; k < (nnames > 0 ? nnames : tupdesc->natts); k++)
     {
         int         idx = k;
         Form_pg_attribute attr;
         Oid         outfunc;
         bool        isvarlena;
 
-        if (state->nkeys > 0)
-            idx = diff_find_column(tupdesc, state->keynames[k]);
+        if (nnames > 0)
+            idx = diff_find_column(tupdesc, names[k]);
 
         attr = TupleDescAttr(tupdesc, idx);
         if (attr->attisdropped)
@@ -514,6 +572,15 @@ diff_tuple_visitor(Relation rel, Page page, BlockNumber blkno,
         return;
     }
 
+    /* One bucket needs no key. */
+    if (state->mode == DIFF_BUCKETS && state->nbuckets == 1)
+    {
+        checksum_agg_add(&state->aggs[0],
+                         logical_row_hash_values(hasher, state->algo));
+        MemoryContextReset(hasher->rowcxt);
+        return;
+    }
+
     /* The whole-row key reuses the 64-bit row checksum. */
     if (state->nkeys == 0 && state->algo == CHECKSUM_ALGO_FNV64)
         row_hash = logical_row_hash_values(hasher, CHECKSUM_ALGO_FNV64);
@@ -591,6 +658,22 @@ diff_leaf_begin(Relation rel, TupleDesc order_desc, DiffScanState *state)
     int         k;
 
     logical_row_hasher_init(&state->hasher, rel, order_desc);
+
+    /* The names are distinct, so they fit into the array of all columns. */
+    if (state->ncolumns > 0)
+    {
+        for (k = 0; k < state->ncolumns; k++)
+        {
+            int         idx = diff_find_column(RelationGetDescr(rel),
+                                               state->columns[k]);
+
+            if (idx < 0)
+                elog(ERROR, "column \"%s\" was not found in relation \"%s\"",
+                     state->columns[k], RelationGetRelationName(rel));
+            state->hasher.attidx[k] = idx;
+        }
+        state->hasher.ncols = state->ncolumns;
+    }
 
     state->keyidx = palloc(sizeof(int) * Max(state->nkeys, 1));
     state->keyhints = palloc0(sizeof(LogicalColumnHint) * Max(state->nkeys, 1));
@@ -710,7 +793,9 @@ diff_scan_relation(Relation rel, TupleDesc order_desc, Snapshot snapshot,
         return;
     }
 
-    if (order_desc != NULL && logical_columns_same_order(tupdesc, order_desc))
+    /* Chosen columns are hashed in the order they were listed. */
+    if (state->ncolumns > 0 ||
+        (order_desc != NULL && logical_columns_same_order(tupdesc, order_desc)))
         order_desc = NULL;
 
     nblocks = RelationGetNumberOfBlocks(rel);
@@ -735,6 +820,8 @@ diff_scan_relation(Relation rel, TupleDesc order_desc, Snapshot snapshot,
         scan.nbuckets = state->nbuckets;
         scan.nkeys = state->nkeys;
         scan.keynames = state->keynames;
+        scan.ncolumns = state->ncolumns;
+        scan.columns = state->columns;
         scan.aggs = state->aggs;
         if (state->mode == DIFF_ROWS)
         {
@@ -771,7 +858,7 @@ diff_scan_relation(Relation rel, TupleDesc order_desc, Snapshot snapshot,
  */
 void
 pg_table_bucket_parallel_task(ChecksumParallelState *pstate, char **keynames,
-                              pg_atomic_uint64 *shared, const bool *wanted,
+                              char **columns, pg_atomic_uint64 *shared, const bool *wanted,
                               SharedTuplestoreAccessor *rows,
                               Snapshot snapshot)
 {
@@ -787,6 +874,8 @@ pg_table_bucket_parallel_task(ChecksumParallelState *pstate, char **keynames,
     state.nbuckets = pstate->nbuckets;
     state.nkeys = pstate->nkeys;
     state.keynames = keynames;
+    state.ncolumns = pstate->ncolumns;
+    state.columns = columns;
     state.blocks_per_range = pstate->blocks_per_range;
     state.wanted = wanted;
     state.shared_rows = rows;
@@ -851,7 +940,8 @@ diff_open_table(Oid reloid, bool allow_partitioned)
 
 /*
  * pg_table_bucket_checksums(relname regclass, buckets integer,
- *                           key_columns text[], algorithm text)
+ *                           key_columns text[], algorithm text,
+ *                           columns text[])
  *   RETURNS TABLE(bucket integer, row_count bigint, checksum bytea)
  *
  * One row per bucket, empty buckets included, in bucket order.
@@ -881,6 +971,7 @@ pg_table_bucket_checksums(PG_FUNCTION_ARGS)
     rel = diff_open_table(PG_GETARG_OID(0), true);
     diff_resolve_key(rel, PG_ARGISNULL(2) ? NULL : PG_GETARG_ARRAYTYPE_P(2),
                      &state);
+    diff_resolve_columns(rel, diff_columns_arg(fcinfo, 4), &state);
 
     state.aggs = diff_alloc_aggs(state.nbuckets, state.algo);
 
@@ -911,7 +1002,7 @@ pg_table_bucket_checksums(PG_FUNCTION_ARGS)
 /*
  * pg_table_row_checksums(relname regclass, buckets integer,
  *                        only_buckets integer[], key_columns text[],
- *                        algorithm text)
+ *                        algorithm text, columns text[])
  *   RETURNS TABLE(bucket integer, key_hash bytea, key text,
  *                 row_checksum bytea, ctid tid, tableoid regclass)
  *
@@ -979,6 +1070,7 @@ pg_table_row_checksums(PG_FUNCTION_ARGS)
     rel = diff_open_table(PG_GETARG_OID(0), true);
     diff_resolve_key(rel, PG_ARGISNULL(3) ? NULL : PG_GETARG_ARRAYTYPE_P(3),
                      &state);
+    diff_resolve_columns(rel, diff_columns_arg(fcinfo, 5), &state);
     diff_init_key_output(rel, &state);
 
     diff_scan_relation(rel, NULL, pg_integrity_checksums_get_snapshot(),
@@ -986,6 +1078,38 @@ pg_table_row_checksums(PG_FUNCTION_ARGS)
     relation_close(rel, AccessShareLock);
 
     return (Datum) 0;
+}
+
+/*
+ * pg_table_columns_checksum(relname regclass, columns text[], algorithm text)
+ *   RETURNS bytea
+ *
+ * Logical checksum of the table as if it only had the listed columns, in the
+ * listed order.
+ */
+PG_FUNCTION_INFO_V1(pg_table_columns_checksum);
+
+Datum
+pg_table_columns_checksum(PG_FUNCTION_ARGS)
+{
+    DiffScanState state;
+    Relation    rel;
+
+    memset(&state, 0, sizeof(state));
+    state.mode = DIFF_BUCKETS;
+    state.nbuckets = 1;
+    state.algo = diff_algo_arg(fcinfo, 2);
+
+    rel = diff_open_table(PG_GETARG_OID(0), true);
+    diff_resolve_columns(rel, PG_GETARG_ARRAYTYPE_P(1), &state);
+    state.aggs = diff_alloc_aggs(1, state.algo);
+
+    diff_scan_relation(rel, NULL, pg_integrity_checksums_get_snapshot(),
+                       &state);
+    relation_close(rel, AccessShareLock);
+
+    PG_RETURN_BYTEA_P(checksum_bytea(checksum_agg_finalize(&state.aggs[0]),
+                                     checksum_algo_len(state.algo)));
 }
 
 /* Visitor for block range scans; the buffer is only pinned. */

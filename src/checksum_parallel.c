@@ -166,16 +166,16 @@ run_block_task(ChecksumParallelState *state, Snapshot snapshot,
 }
 
 /*
- * unpack_key_names - split the NUL-separated key column names of a bucket
- * scan into an array
+ * unpack_names - split the NUL-separated column names of a bucket scan into
+ * an array
  */
 static char **
-unpack_key_names(char *buf, int nkeys)
+unpack_names(char *buf, int n)
 {
-    char      **names = palloc(sizeof(char *) * Max(nkeys, 1));
+    char      **names = palloc(sizeof(char *) * Max(n, 1));
     int         k;
 
-    for (k = 0; k < nkeys; k++)
+    for (k = 0; k < n; k++)
     {
         names[k] = buf;
         buf += strlen(buf) + 1;
@@ -248,9 +248,9 @@ pg_integrity_checksums_parallel_worker_main(dsm_segment *seg, shm_toc *toc)
                 const bool *wanted = NULL;
                 SharedTuplestoreAccessor *rows = NULL;
 
-                keynames = unpack_key_names(shm_toc_lookup(toc, CHECKSUM_KEY_KEYNAMES,
-                                                           false),
-                                            state->nkeys);
+                keynames = unpack_names(shm_toc_lookup(toc, CHECKSUM_KEY_KEYNAMES,
+                                                       false),
+                                        state->nkeys + state->ncolumns);
                 if (state->rows)
                 {
                     SharedFileSet *fileset = shm_toc_lookup(toc, CHECKSUM_KEY_FILESET,
@@ -268,8 +268,9 @@ pg_integrity_checksums_parallel_worker_main(dsm_segment *seg, shm_toc *toc)
                 if (snapshot != NULL)
                     PushActiveSnapshot(snapshot);
 
-                pg_table_bucket_parallel_task(state, keynames, shared, wanted,
-                                              rows, snapshot);
+                pg_table_bucket_parallel_task(state, keynames,
+                                              keynames + state->nkeys,
+                                              shared, wanted, rows, snapshot);
 
                 if (snapshot != NULL)
                     PopActiveSnapshot();
@@ -639,6 +640,8 @@ pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallelScan *scan,
 
     for (k = 0; k < scan->nkeys; k++)
         names_size += strlen(scan->keynames[k]) + 1;
+    for (k = 0; k < scan->ncolumns; k++)
+        names_size += strlen(scan->columns[k]) + 1;
 
     EnterParallelMode();
 
@@ -687,6 +690,7 @@ pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallelScan *scan,
         state->snapshot_size = snapshot_size;
         state->nbuckets = scan->nbuckets;
         state->nkeys = scan->nkeys;
+        state->ncolumns = scan->ncolumns;
         state->blocks_per_range = scan->blocks_per_range;
         state->rows = scan->rows;
         state->has_wanted = scan->rows && scan->wanted != NULL;
@@ -706,11 +710,13 @@ pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallelScan *scan,
 
         names = shm_toc_allocate(pcxt->toc, names_size);
         p = names;
-        for (k = 0; k < scan->nkeys; k++)
+        for (k = 0; k < scan->nkeys + scan->ncolumns; k++)
         {
-            Size        len = strlen(scan->keynames[k]) + 1;
+            const char *name = k < scan->nkeys ?
+                scan->keynames[k] : scan->columns[k - scan->nkeys];
+            Size        len = strlen(name) + 1;
 
-            memcpy(p, scan->keynames[k], len);
+            memcpy(p, name, len);
             p += len;
         }
         *p = '\0';
@@ -749,8 +755,8 @@ pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallelScan *scan,
             WaitForParallelWorkersToAttach(pcxt);
 
         /* The leader scans its own share like a worker. */
-        pg_table_bucket_parallel_task(state, scan->keynames, shared, wanted,
-                                      rows, snapshot);
+        pg_table_bucket_parallel_task(state, scan->keynames, scan->columns,
+                                      shared, wanted, rows, snapshot);
 
         if (pcxt->nworkers_launched > 0)
             WaitForParallelWorkersToFinish(pcxt);

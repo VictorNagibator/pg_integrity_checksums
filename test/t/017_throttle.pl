@@ -131,9 +131,16 @@ cmp_ok(time - $start, '<', 30, 'and does not wait for the cancelled one');
 
 # All 8 rows of the table are on one page, with about 62 TOAST blocks each.
 # The scan sleeps after the first row, not after the page.
-$node->poll_query_until('postgres', "SELECT ($toast_read) > $read_before")
-  or die 'timed out waiting for the statistics';
-cmp_ok($node->safe_psql('postgres', $toast_read) - $read_before, '<', 200,
+# Not poll_query_until(): on Windows it compares with a \r in the output.
+my $read_after = $read_before;
+foreach my $attempt (1 .. 1800)
+{
+    $read_after = $node->safe_psql('postgres', $toast_read);
+    last if $read_after > $read_before;
+    Time::HiRes::sleep(0.1);
+}
+cmp_ok($read_after, '>', $read_before, 'the statistics show the scan');
+cmp_ok($read_after - $read_before, '<', 200,
     'the scan sleeps between the rows of a page');
 
 # In a database scan one participant reads the only large table.  When the

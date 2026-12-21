@@ -684,8 +684,8 @@ FNV-1a, so the buckets of a row are the same whichever algorithm computes the
 checksums.
 The three functions hand chunks of blocks to parallel workers when
 `pg_integrity_checksums.workers` is above zero, like the table checksums (not
-for temporary tables, nor for a partition whose columns are in another order
-than the partitioned table's); the result is the same as a serial scan.
+for temporary tables, nor, without `columns`, for a partition whose columns are
+in another order than the partitioned table's); the result is the same as a serial scan.
 `pg_table_row_checksums` and `pg_table_block_checksums` use workers since
 2.10; the block range function only with at most 1,048,576 ranges (it keeps
 one accumulator per range).

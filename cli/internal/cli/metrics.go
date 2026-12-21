@@ -136,7 +136,9 @@ func profileLabel(name string) string {
 	return os.Getenv("PGICS_PROFILE")
 }
 
-// verify adds the result of a verify.  A nil receiver writes nothing.
+// verify adds the result of a verify.  b is the current state, not the
+// baseline: one baseline may be checked against several databases.  A nil
+// receiver writes nothing.
 func (m *metricsFile) verify(profile, baselinePath string, b *baseline.Baseline, s baseline.Summary, failed bool) error {
 	if m == nil {
 		return nil

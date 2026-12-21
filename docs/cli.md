@@ -680,7 +680,7 @@ pg_integrity_checksums verify --profile prod --quiet \
 
 All of them also have the label `profile` (from `--profile` or
 `PGICS_PROFILE`, empty without one) and, for `verify`, `baseline` (the file
-name), `database` and `kind`, or, for `compare`, `source_database` and
+name), `database` (the verified one) and `kind`, or, for `compare`, `source_database` and
 `target_database`.  The collector rejects two files with the same metric and
 labels, so give runs that share a database name different profiles.
 

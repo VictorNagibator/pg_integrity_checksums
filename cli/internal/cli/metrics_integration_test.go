@@ -56,6 +56,15 @@ func TestIntegrationMetricsFile(t *testing.T) {
 	if got := metricValue(t, prom, "verify_failed", `baseline="base.json"`); got != "0" {
 		t.Errorf("clean verify: failed=%s", got)
 	}
+	// The label names the verified database, not that of the baseline.
+	var target string
+	if err := tgt.QueryRow("SELECT current_database()").Scan(&target); err != nil {
+		t.Fatal(err)
+	}
+	verify(0, tgtDSN)
+	if got := metricValue(t, prom, "verify_failed", `database="`+target+`"`); got != "0" {
+		t.Errorf("verify of the target: failed=%s", got)
+	}
 	execAll(t, src, schema, "UPDATE $S.a SET v = 'x' WHERE id = 1")
 	verify(1, srcDSN)
 	if got := metricValue(t, prom, "verify_failed"); got != "1" {

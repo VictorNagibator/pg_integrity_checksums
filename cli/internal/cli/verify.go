@@ -193,7 +193,7 @@ func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 
 	failed := baseline.FailOn(summary, failOn)
-	if err := metrics.verify(*profileName, *baselinePath, oldB, summary, failed); err != nil {
+	if err := metrics.verify(*profileName, *baselinePath, curB, summary, failed); err != nil {
 		return commandError(stderr, err)
 	}
 	if failed {

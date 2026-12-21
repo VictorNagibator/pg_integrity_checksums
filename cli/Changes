@@ -2,6 +2,18 @@ Revision history for pg_integrity_checksums CLI
 
 Unreleased
 
+    - Feature: compare works on databases that are being written to.
+      --recheck DURATION compares the differing rows again and drops those
+      that were in flight; --wait-catchup DURATION waits until a logical
+      replica has confirmed the source's WAL position; --preflight checks
+      versions, encodings and the replication state first.  These were only
+      in the mcp command.  --slot names the slots to wait for when the
+      target also subscribes to another publisher.
+    - Change: check_prerequisites of the mcp command reports what concerns
+      only tables outside the configured scope as a warning, not an error.
+    - Feature: compare --sequences compares sequences too.
+    - Feature: compare --format junit.  A profile with format: junit now
+      applies to compare, which ignored it and wrote text.
     - Fix: a malformed glob in a filter (--exclude-table 'app.[secret') is
       an error.  It used to match nothing, silently: an excluded table was
       captured, and an included one left out.  config validate checks the

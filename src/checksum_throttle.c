@@ -63,6 +63,20 @@ checksum_throttle_share(pg_atomic_uint32 *participants)
 }
 
 /*
+ * checksum_throttle_leave - this participant has no work left
+ *
+ * The others share its part of the rate: in a database scan one of them can
+ * be busy with a large table long after the rest have finished.
+ */
+void
+checksum_throttle_leave(void)
+{
+    if (throttle_participants != NULL)
+        pg_atomic_fetch_sub_u32(throttle_participants, 1);
+    throttle_participants = NULL;
+}
+
+/*
  * checksum_throttle_begin - do not count what was read before this scan
  *
  * The debt is kept between the scans of one statement: a database of many

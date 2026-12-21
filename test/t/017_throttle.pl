@@ -112,5 +112,19 @@ like($stderr, qr/canceling statement due to statement timeout/,
 is($stdout, 't', 'the next scan runs');
 cmp_ok(time - $start, '<', 30, 'and does not wait for the cancelled one');
 
+# In a database scan one participant reads the only large table.  When the
+# others have run out of work it gets the whole rate, not a quarter of it.
+$node->safe_psql('postgres', 'DROP TABLE toasted');
+my $database = q{SELECT pg_database_physical_checksum()};
+my ($serial, $serial_seconds) =
+  cold(q{SET pg_integrity_checksums.max_read_rate = '2MB';}, $database);
+my ($parallel, $parallel_seconds) = cold(q{
+    SET pg_integrity_checksums.max_read_rate = '2MB';
+    SET pg_integrity_checksums.workers = 3;}, $database);
+is($parallel, $serial, 'database: same result in parallel');
+cmp_ok($parallel_seconds, '<', 2 * $serial_seconds + 1,
+    'database: finished participants leave their share to the others');
+note("database: serial $serial_seconds s, parallel $parallel_seconds s");
+
 $node->stop;
 done_testing();

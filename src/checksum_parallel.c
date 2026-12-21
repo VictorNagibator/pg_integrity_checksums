@@ -320,6 +320,8 @@ pg_integrity_checksums_parallel_worker_main(dsm_segment *seg, shm_toc *toc)
             elog(ERROR, "unknown checksum parallel task type %d",
                  (int) state->task_type);
     }
+
+    checksum_throttle_leave();
 }
 
 /*
@@ -423,7 +425,9 @@ pg_integrity_checksums_parallel_scan_blocks(ChecksumTaskType task_type, Oid relo
 
         checksum_throttle_share(&state->nparticipants);
         LaunchParallelWorkers(pcxt);
-        pg_atomic_write_u32(&state->nparticipants, pcxt->nworkers_launched + 1);
+        /* Subtract, as a worker may have finished and left already. */
+        pg_atomic_fetch_sub_u32(&state->nparticipants,
+                                pcxt->nworkers - pcxt->nworkers_launched);
 
         if (pcxt->nworkers_launched > 0)
             WaitForParallelWorkersToAttach(pcxt);
@@ -440,6 +444,7 @@ pg_integrity_checksums_parallel_scan_blocks(ChecksumTaskType task_type, Oid relo
             checksum_agg_merge(agg, leader.state, leader.count);
         }
 
+        checksum_throttle_leave();
         if (pcxt->nworkers_launched > 0)
             WaitForParallelWorkersToFinish(pcxt);
 
@@ -562,7 +567,9 @@ pg_integrity_checksums_parallel_scan_database(bool physical,
 
         checksum_throttle_share(&state->nparticipants);
         LaunchParallelWorkers(pcxt);
-        pg_atomic_write_u32(&state->nparticipants, pcxt->nworkers_launched + 1);
+        /* Subtract, as a worker may have finished and left already. */
+        pg_atomic_fetch_sub_u32(&state->nparticipants,
+                                pcxt->nworkers - pcxt->nworkers_launched);
 
         if (pcxt->nworkers_launched > 0)
             WaitForParallelWorkersToAttach(pcxt);
@@ -576,6 +583,7 @@ pg_integrity_checksums_parallel_scan_database(bool physical,
             compute_database_items(ditems, start, end, physical, algo, agg,
                                    &local_skipped);
 
+        checksum_throttle_leave();
         if (pcxt->nworkers_launched > 0)
             WaitForParallelWorkersToFinish(pcxt);
 
@@ -759,7 +767,9 @@ pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallelScan *scan,
 
         checksum_throttle_share(&state->nparticipants);
         LaunchParallelWorkers(pcxt);
-        pg_atomic_write_u32(&state->nparticipants, pcxt->nworkers_launched + 1);
+        /* Subtract, as a worker may have finished and left already. */
+        pg_atomic_fetch_sub_u32(&state->nparticipants,
+                                pcxt->nworkers - pcxt->nworkers_launched);
 
         if (pcxt->nworkers_launched > 0)
             WaitForParallelWorkersToAttach(pcxt);
@@ -768,6 +778,7 @@ pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallelScan *scan,
         pg_table_bucket_parallel_task(state, scan->keynames, shared, wanted,
                                       rows, snapshot);
 
+        checksum_throttle_leave();
         if (pcxt->nworkers_launched > 0)
             WaitForParallelWorkersToFinish(pcxt);
 

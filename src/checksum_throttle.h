@@ -20,5 +20,6 @@ extern void checksum_throttle_wait(uint32 unbuffered);
 
 /* The shared number of processes that divide the rate, NULL for this one. */
 extern void checksum_throttle_share(pg_atomic_uint32 *participants);
+extern void checksum_throttle_leave(void);
 
 #endif /* PG_INTEGRITY_CHECKSUMS_THROTTLE_H */

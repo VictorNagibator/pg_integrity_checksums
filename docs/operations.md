@@ -328,6 +328,9 @@ ORDER BY c.relname;
 
 ### 3. Data Migration Verification
 
+For `pg_upgrade` and dump/restore, the step-by-step procedure with the CLI is in
+[Verifying a major upgrade or a migration](migration.md).
+
 ```sql
 -- Verify migration integrity.  Logical checksums omit relation OIDs and heap
 -- TIDs, so values are comparable between source and target databases.

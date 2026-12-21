@@ -668,7 +668,8 @@ SELECT pg_table_columns_checksum('orders',
 
 A column left out is not checked at all: a difference in it stays unnoticed.
 To find the rows that differ, pass the same list as `columns` to the functions
-below.
+below.  A virtual generated column (PostgreSQL 18+) that is left out is not
+computed either, so an error in its expression does not matter.
 
 ## Finding differing rows
 

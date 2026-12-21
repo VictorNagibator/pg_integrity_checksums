@@ -685,6 +685,19 @@ diff_leaf_begin(Relation rel, TupleDesc order_desc, DiffScanState *state)
             elog(ERROR, "key column \"%s\" was not found in relation \"%s\"",
                  state->keynames[k], RelationGetRelationName(rel));
     }
+
+    /* Only the chosen columns and the key are read. */
+    if (state->ncolumns > 0)
+    {
+        bool       *needed = palloc0(sizeof(bool) * RelationGetDescr(rel)->natts);
+
+        for (k = 0; k < state->ncolumns; k++)
+            needed[state->hasher.attidx[k]] = true;
+        for (k = 0; k < state->nkeys; k++)
+            needed[state->keyidx[k]] = true;
+        logical_row_hasher_limit_virtual(&state->hasher, needed);
+        pfree(needed);
+    }
 }
 
 /* diff_leaf_end - release what diff_leaf_begin() set up */

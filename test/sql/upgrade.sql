@@ -53,6 +53,14 @@ WHERE signature ~ '^pg_(data|text)_checksum|^pg_checksum_bigint'
    OR provolatile <> 'v' OR proparallel <> 'u'
 ORDER BY signature;
 
+-- The SQL functions of 2.10.0 work with this library before the update: they
+-- pass no columns argument.
+DROP EXTENSION pg_integrity_checksums;
+CREATE EXTENSION pg_integrity_checksums VERSION '2.10.0';
+SELECT count(*) AS buckets FROM pg_table_bucket_checksums('fresh', 4);
+SELECT count(*) = (SELECT count(*) FROM fresh) AS all_rows
+FROM pg_table_row_checksums('fresh');
+
 -- Leave the default version installed, as other tests expect.
 DROP EXTENSION pg_integrity_checksums;
 CREATE EXTENSION pg_integrity_checksums;

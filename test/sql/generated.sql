@@ -53,4 +53,31 @@ CREATE TABLE gen_p2 PARTITION OF gen_p FOR VALUES FROM (2500) TO (10000);
 INSERT INTO gen_p (id, a) SELECT id, a FROM gen_v;
 SELECT pg_table_logical_checksum('gen_p') = pg_table_logical_checksum('gen_s') AS partitioned_equal;
 
-DROP TABLE gen_v, gen_s, gen_x, gen_p;
+-- Chosen columns, with a generated one as a column and as the key.
+SELECT pg_table_columns_checksum('gen_v', '{c,a}') =
+       pg_table_columns_checksum('gen_s', '{c,a}') AS columns_equal;
+SELECT count(*) AS differing_buckets
+FROM (SELECT * FROM pg_table_bucket_checksums('gen_v', 16, '{b}', columns => '{c}')
+      EXCEPT
+      SELECT * FROM pg_table_bucket_checksums('gen_s', 16, '{b}', columns => '{c}')) d;
+
+-- A virtual column that is not chosen is not computed: its expression may
+-- fail for some rows.  A stored one would fail on INSERT.
+SELECT CASE WHEN current_setting('server_version_num')::int >= 180000
+            THEN '100 / a' ELSE 'a' END AS expr \gset
+CREATE TABLE gen_err (id int PRIMARY KEY, a int, b int GENERATED ALWAYS AS (:expr) :kind);
+INSERT INTO gen_err (id, a) SELECT g, g % 5 FROM generate_series(1, 20) g;
+CREATE TABLE gen_plain AS SELECT id, a FROM gen_err;
+SELECT pg_table_columns_checksum('gen_err', '{id,a}') =
+       pg_table_logical_checksum('gen_plain', 'fnv64') AS table_equal;
+SELECT count(*) AS differing_buckets
+FROM (SELECT * FROM pg_table_bucket_checksums('gen_err', 4, columns => '{id,a}')
+      EXCEPT
+      SELECT * FROM pg_table_bucket_checksums('gen_plain', 4, '{id}')) d;
+SELECT count(*) AS all_rows FROM pg_table_row_checksums('gen_err', columns => '{id,a}');
+SET pg_integrity_checksums.workers = 2;
+SELECT pg_table_columns_checksum('gen_err', '{id,a}') =
+       pg_table_logical_checksum('gen_plain', 'fnv64') AS parallel_equal;
+RESET pg_integrity_checksums.workers;
+
+DROP TABLE gen_v, gen_s, gen_x, gen_p, gen_err, gen_plain;

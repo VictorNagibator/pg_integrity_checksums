@@ -73,9 +73,11 @@ machine, depending on what the operating system still has cached.
 - `xxh3` is faster than the default `fnv32` on this table because of its
   84-character column; on tables of short integers and short strings
   `fnv32` can be faster (see [Concepts](concepts.md#generic-api-choose-the-algorithm)).
-- A database checksum gives whole relations to its workers, so a database
-  that is mostly one large table gains little from them.  To checksum such a
-  table in parallel, call `pg_table_logical_checksum` for it with workers set.
+- In 2.9.1 a database checksum gives whole relations to its workers, so this
+  database, which is mostly one large table, gains little from them.  Later
+  versions split the blocks of such a table between the workers: with
+  `pgbench` scale 40, 20 small tables and 4 workers, all in memory,
+  `pg_database_logical_checksum()` takes 233 ms instead of 646 ms.
 
 ## Before the read stream
 

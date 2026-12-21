@@ -98,6 +98,66 @@ is($node->safe_psql('postgres',
         'SELECT count(*) FROM pg_integrity_checksums_progress()'),
     '0', 'nothing is reported once the database scan is done');
 
+# A parallel database scan splits the blocks of a large relation: several
+# processes scan the index at once.  A whole relation is locked by the one
+# participant that got it.
+$node->safe_psql('postgres', q{
+    -- Slow only while progress_test.delay is set, not when the indexes are built.
+    CREATE FUNCTION slow_safe(integer) RETURNS integer IMMUTABLE PARALLEL SAFE
+        LANGUAGE plpgsql AS $$
+    BEGIN
+        PERFORM pg_sleep(coalesce(nullif(current_setting('progress_test.delay', true), ''), '0')::float8);
+        RETURN $1;
+    END $$;
+    CREATE TABLE large (id integer, data text) WITH (fillfactor = 10);
+    INSERT INTO large SELECT g, repeat('x', 700) || g FROM generate_series(1, 5000) g;
+    CREATE INDEX large_idx ON large (slow_safe(id));
+});
+$node->safe_psql('postgres',
+    join('', map { "CREATE TABLE small_$_ AS SELECT $_ AS id;\n" .
+                   "CREATE INDEX small_idx_$_ ON small_$_ (slow_safe(id));\n" } 1 .. 20));
+$s->query_safe('SET progress_test.delay = 0.002');
+$s->query_safe('SET pg_integrity_checksums.workers = 4');
+$s->query_until(qr/started/, q{\echo started
+SELECT count(*) FROM pg_database_logical_checksums(relations => ARRAY(
+    SELECT oid::regclass FROM pg_class WHERE relname ~ '^(large|large_idx|small_\d+)$'));
+});
+# The small relations were done in the parallel part, by all participants.
+$out = poll_progress(q{
+    SELECT (SELECT count(DISTINCT pid) > 1 FROM pg_locks
+             WHERE relation = 'large_idx'::regclass),
+           relations_total, relations_done >= 20
+      FROM pg_integrity_checksums_progress()
+}, qr/^t\|22\|t$/m);
+like($out, qr/^t\|22\|t$/m,
+    'a large index is split, and the relations before it count as done');
+$s->query_safe('SELECT 1');
+
+# While relations are handed out, those of the workers count too.  Each index
+# takes long enough for every participant to get some.  The scan waits for the
+# table of the last one: all but it and one per worker are known to be done.
+my $last = $node->safe_psql('postgres', q{
+    SELECT i.indrelid::regclass
+      FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid
+     WHERE c.relname ~ '^small_idx_\d+$'
+     ORDER BY c.ctid DESC LIMIT 1});
+$locker->query_safe('BEGIN');
+$locker->query_safe("LOCK TABLE $last IN ACCESS EXCLUSIVE MODE");
+$s->query_safe('SET progress_test.delay = 0.2');
+$s->query_until(qr/started/, q{\echo started
+SELECT count(*) FROM pg_database_logical_checksums(relations => ARRAY(
+    SELECT oid::regclass FROM pg_class WHERE relname ~ '^small_idx_\d+$'));
+});
+$out = poll_progress(q{
+    SELECT relations_total, relations_done BETWEEN 15 AND 19
+      FROM pg_integrity_checksums_progress()
+}, qr/^20\|t$/m);
+like($out, qr/^20\|t$/m,
+    'a parallel database scan reports the relations of its workers');
+$locker->query_safe('COMMIT');
+$s->query_safe('SELECT 1');
+$s->query_safe('RESET pg_integrity_checksums.workers');
+
 # A scan inside a command that reports progress of its own (COPY) leaves
 # that command's progress alone.
 $s->query_until(qr/started/,

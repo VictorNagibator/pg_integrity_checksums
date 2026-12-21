@@ -52,6 +52,16 @@ psql -h localhost -U postgres -d demo \
   -c "SELECT pg_table_logical_checksum('pg_class'::regclass);"
 ```
 
+The images of releases after 2.10.0 are signed.  Verify one with
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
+
+```bash
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/VictorNagibator/pg_integrity_checksums/.github/workflows/docker.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/victornagibator/pg_integrity_checksums:pg16
+```
+
 To build an image for another PostgreSQL major version locally:
 
 ```bash
@@ -108,6 +118,20 @@ make install
 # Create extension in your database
 psql -d your_database -c "CREATE EXTENSION pg_integrity_checksums;"
 ```
+
+Each release after 2.10.0 on GitHub has the source archive and its signature.
+Verify a download with cosign:
+
+```bash
+VERSION=X.Y.Z
+cosign verify-blob \
+  --bundle "pg_integrity_checksums-$VERSION.zip.bundle" \
+  --certificate-identity "https://github.com/VictorNagibator/pg_integrity_checksums/.github/workflows/release.yml@refs/tags/v$VERSION" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  "pg_integrity_checksums-$VERSION.zip"
+```
+
+PGXN gets the same file.
 
 Or install it straight from [PGXN](https://pgxn.org/dist/pg_integrity_checksums/) with the
 [pgxn client](https://github.com/pgxn/pgxnclient):

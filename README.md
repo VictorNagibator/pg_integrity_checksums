@@ -93,7 +93,8 @@ The CLI uses the 32-bit v1 baseline format by default.  Add
 - **After a major-version upgrade or a migration.** Compute
   `pg_database_logical_checksum` (or `capture` a baseline with the CLI)
   before, and compare it with the value on the new cluster.  It holds across
-  `pg_upgrade`, `pg_dump`/restore and a move to another OS or CPU architecture.
+  `pg_upgrade`, `pg_dump`/restore and a move to another OS or CPU architecture;
+  see [the recipe](docs/migration.md).
 - **Logical replication and replicas.** Compare a table on the publisher and
   the subscriber.  If they differ, split the checksum by key bucket to find the
   rows, see [Finding differing rows](docs/functions.md#finding-differing-rows).
@@ -147,6 +148,7 @@ such relations with a warning; do not use that value for monitoring.  See
 - [CLI documentation](docs/cli.md)
 - [Operations](docs/operations.md)
 - [Verifying a logical replica](docs/logical-replica.md)
+- [Verifying a major upgrade or a migration](docs/migration.md)
 - [Benchmarks](docs/benchmarks.md)
 - [Testing and releases](docs/testing.md)
 - [Troubleshooting](docs/troubleshooting.md)

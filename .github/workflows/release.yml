@@ -41,6 +41,8 @@ jobs:
     needs: gate
     permissions:
       contents: write
+      # For keyless signing with cosign.
+      id-token: write
     runs-on: ubuntu-26.04
     timeout-minutes: 20
 
@@ -92,6 +94,17 @@ jobs:
           python3 .github/scripts/verify_pgxn_archive.py \
             "pg_integrity_checksums-${VERSION}.zip" "$VERSION"
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign the archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          archive="pg_integrity_checksums-${VERSION}.zip"
+          cosign sign-blob --yes --bundle "${archive}.bundle" "$archive"
+
       - name: Build the release notes from Changes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -137,9 +150,9 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             echo "Release $GITHUB_REF_NAME already exists; refreshing it."
             gh release edit "$GITHUB_REF_NAME" --notes-file "$notes"
-            gh release upload "$GITHUB_REF_NAME" "$archive" --clobber
+            gh release upload "$GITHUB_REF_NAME" "$archive" "$archive.bundle" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "$archive" \
+            gh release create "$GITHUB_REF_NAME" "$archive" "$archive.bundle" \
               --title "pg_integrity_checksums ${VERSION}" \
               --notes-file "$notes" $prerelease
           fi

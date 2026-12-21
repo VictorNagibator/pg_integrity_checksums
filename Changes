@@ -2,6 +2,8 @@ Revision history for pg_integrity_checksums (formerly pg_checksums)
 
 Unreleased
 
+    - Security: the release archive on GitHub and the Docker images are signed
+      with Sigstore (cosign), as the CLI's already are.
     - Performance: a parallel database checksum splits the blocks of a large
       table or index between its workers.  It gave every relation to one
       worker, so a database that is mostly one large table gained little.

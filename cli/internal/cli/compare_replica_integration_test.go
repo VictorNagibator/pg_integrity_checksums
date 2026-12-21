@@ -90,8 +90,17 @@ func TestIntegrationCompareRecheck(t *testing.T) {
 	if f := byName["flight"]; f.Status != compare.Equal || f.ResolvedRows != 3 || len(f.Rows) != 0 || len(f.DifferingBuckets) != 0 {
 		t.Fatalf("flight: %+v", f)
 	}
+	// The rows of the remaining bucket only, not of those that were dropped.
+	var wantInBucket int64
+	if b := byName["mixed"].DifferingBuckets; len(b) == 1 {
+		if err := src.QueryRowContext(context.Background(),
+			"SELECT row_count FROM pg_table_bucket_checksums($1::regclass, $2, '{id}') WHERE bucket = $3",
+			schema+".mixed", byName["mixed"].Buckets, b[0]).Scan(&wantInBucket); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if m := byName["mixed"]; m.Status != compare.Different || m.ResolvedRows != 1 || len(m.Rows) != 1 ||
-		m.Rows[0].Key != "(2)" || m.Rows[0].Kind != "changed" || m.Rows[0].SourceChecksum == "" || len(m.DifferingBuckets) != 1 {
+		m.Rows[0].Key != "(2)" || m.Rows[0].Kind != "changed" || m.Rows[0].SourceChecksum == "" || len(m.DifferingBuckets) != 1 || m.RowsInBuckets != wantInBucket {
 		t.Fatalf("mixed: %+v", m)
 	}
 	if g := byName["gone"]; g.Status != compare.Error || !strings.HasPrefix(g.Reason, "recheck: ") {
@@ -253,6 +262,36 @@ func TestIntegrationCompareLogicalReplica(t *testing.T) {
 			t.Fatalf("column list in scope: code=%d err=%s", code, errOut)
 		}
 	}
+
+	// The replica stops before the recheck: exit code 2, with the report of
+	// the first comparison.
+	execAll(t, tgt, name, "UPDATE $S.t SET v = 'corrupt' WHERE id = 7")
+	var report bytes.Buffer
+	stderr := &onMessage{text: "rechecking the differing rows", fn: func() {
+		execAll(t, tgt, name, "ALTER SUBSCRIPTION $S DISABLE")
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			var active bool
+			if err := src.QueryRowContext(ctx, "SELECT active FROM pg_replication_slots WHERE slot_name = $1", name).Scan(&active); err != nil {
+				t.Fatal(err)
+			}
+			if !active {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the subscription did not stop")
+			}
+		}
+		execAll(t, src, name, "INSERT INTO $S.t VALUES (1002, 'late')")
+	}}
+	code := Run(ctx, []string{"compare", "--source", srcDSN, "--target", tgtDSN, "--schema", name,
+		"--wait-catchup", "5s", "--recheck", "1ms"}, &report, stderr)
+	if code != 2 || !strings.Contains(report.String(), "CHANGED  (7)") || !strings.Contains(stderr.String(), "the report is that of the first comparison") {
+		t.Fatalf("recheck without catch-up: code=%d out=%s err=%s", code, report.String(), stderr.String())
+	}
+	if _, errOut := preflight(other); !strings.Contains(errOut, "warning: subscription "+name+" is disabled") {
+		t.Fatalf("disabled, out of scope: %s", errOut)
+	}
+	execAll(t, tgt, name, "ALTER SUBSCRIPTION $S ENABLE")
 
 	// A disabled subscription fails the preflight, and the wait without it.
 	execAll(t, tgt, name, "ALTER SUBSCRIPTION $S DISABLE")

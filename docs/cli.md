@@ -378,7 +378,8 @@ pg_integrity_checksums compare --source "$PRIMARY_URL" --target "$REPLICA_URL" \
   comparison (and again before a recheck) it takes `pg_current_wal_lsn()` on
   source, which must be the primary, and waits until the slots of target's
   subscriptions have confirmed it.  When they do not in time, the command
-  fails with exit code `2` and compares nothing.
+  fails with exit code `2`: before the comparison it compares nothing, before
+  a recheck it still writes the report of the first comparison.
 - `--preflight` first checks what makes equal data compare as different, as
   the [`check_prerequisites`](#mcp) tool does: extension versions, server
   encodings, disabled subscriptions, tables whose initial copy is not done,
@@ -388,7 +389,7 @@ pg_integrity_checksums compare --source "$PRIMARY_URL" --target "$REPLICA_URL" \
 - `--sequences` also compares the sequences of the scope by
   `pg_sequence_logical_checksum` (extension 2.9.0 or later on both sides).
   Logical replication does not copy sequences, so on a subscriber they differ
-  unless synchronized.
+  unless synchronized.  `--recheck` does not read them again.
 - Checksums use FNV-1a 64-bit.  `--workers` sets
   `pg_integrity_checksums.workers` on both servers, which parallelizes the
   bucket scans.  `--timeout`, `--connect-timeout` and `--application-name`

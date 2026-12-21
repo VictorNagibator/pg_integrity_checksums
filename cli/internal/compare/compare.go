@@ -68,6 +68,8 @@ type Table struct {
 	// ResolvedRows counts the rows RecheckReport found to be equal.  The row
 	// counts are still those of the first snapshot.
 	ResolvedRows int `json:"resolved_rows,omitempty"`
+	// bucketRows holds the part of RowsInBuckets of each differing bucket.
+	bucketRows map[int]int64
 }
 
 // Summary counts tables by status and differing rows by kind.
@@ -262,6 +264,14 @@ func compareOne(ctx context.Context, source, target *pgdb.Side, s, t pgdb.SideTa
 	res.Status = Different
 	res.DifferingBuckets = differing
 	res.RowsInBuckets = rowsIn
+	res.bucketRows = make(map[int]int64, len(differing))
+	for _, list := range [][]tablediff.Bucket{srcBuckets, tgtBuckets} {
+		for _, b := range list {
+			if _, ok := slices.BinarySearch(differing, b.Bucket); ok {
+				res.bucketRows[b.Bucket] = max(res.bucketRows[b.Bucket], b.Count)
+			}
+		}
+	}
 	if rowsIn > maxRows {
 		return res
 	}

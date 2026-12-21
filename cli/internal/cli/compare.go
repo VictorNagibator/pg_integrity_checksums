@@ -206,10 +206,10 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	if report.Summary.Tables+len(report.Sequences) == 0 && len(schemas)+len(tables) > 0 {
 		return commandError(stderr, errors.New("no table of either database matches the scope"))
 	}
+	// When the recheck cannot run, the first comparison is still reported.
+	var recheckErr error
 	if *recheck > 0 {
-		if err := run.recheck(ctx, *recheck, scope, &report); err != nil {
-			return commandError(stderr, err)
-		}
+		recheckErr = run.recheck(ctx, *recheck, scope, &report)
 	}
 	switch *formatValue {
 	case "json":
@@ -221,6 +221,9 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	if err != nil {
 		return commandError(stderr, err)
+	}
+	if recheckErr != nil {
+		return commandError(stderr, fmt.Errorf("--recheck: %w; the report is that of the first comparison", recheckErr))
 	}
 	if !*noFail && report.HasDifferences() {
 		return 1

@@ -12,8 +12,8 @@ import (
 // Every status but equal is a failure, as for the exit code.
 func writeCompareJUnit(w io.Writer, r compare.Report) error {
 	suite := junitSuite{Name: "compare " + r.Source.Database + " -> " + r.Target.Database}
-	add := func(kind, schema, name, status, body string) {
-		tc := junitCase{Name: kind + " " + schema + "." + name, ClassName: kind}
+	add := func(kind, schema, name, status, body, note string) {
+		tc := junitCase{Name: kind + " " + schema + "." + name, ClassName: kind, SystemOut: note}
 		if status != compare.Equal {
 			tc.Failure = &junitFailure{Message: status, Body: body}
 			suite.Failures++
@@ -22,6 +22,10 @@ func writeCompareJUnit(w io.Writer, r compare.Report) error {
 		suite.Cases = append(suite.Cases, tc)
 	}
 	for _, t := range r.Tables {
+		note := ""
+		if t.ResolvedRows > 0 {
+			note = fmt.Sprintf("resolved_rows=%d", t.ResolvedRows)
+		}
 		var b strings.Builder
 		b.WriteString(t.Status)
 		if t.Reason != "" {
@@ -37,7 +41,7 @@ func writeCompareJUnit(w io.Writer, r compare.Report) error {
 				b.WriteString("\n" + d.Kind + " " + d.Key)
 			}
 		}
-		add("table", t.Schema, t.Name, t.Status, b.String())
+		add("table", t.Schema, t.Name, t.Status, b.String(), note)
 	}
 	for _, q := range r.Sequences {
 		body := fmt.Sprintf("%s source_last_value=%s target_last_value=%s",
@@ -45,7 +49,7 @@ func writeCompareJUnit(w io.Writer, r compare.Report) error {
 		if q.Reason != "" {
 			body += " reason=" + q.Reason
 		}
-		add("sequence", q.Schema, q.Name, q.Status, body)
+		add("sequence", q.Schema, q.Name, q.Status, body, "")
 	}
 	return encodeJUnit(w, junitTestSuites{Suites: []junitSuite{suite}})
 }

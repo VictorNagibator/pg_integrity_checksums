@@ -50,6 +50,7 @@ typedef struct ChecksumParallelState
     /* CHECKSUM_TASK_TABLE_BUCKETS only */
     uint32      nbuckets;       /* number of key hash buckets */
     int         nkeys;          /* key columns, 0 for the whole row */
+    int         ncolumns;       /* hashed columns, 0 for all of them */
     uint32      blocks_per_range;   /* > 0: buckets are ranges of blocks */
     bool        rows;           /* rows of the wanted buckets, not sums */
     bool        has_wanted;     /* rows: CHECKSUM_KEY_WANTED is present */
@@ -60,7 +61,8 @@ typedef struct ChecksumParallelState
 #define CHECKSUM_KEY_SNAPSHOT    1
 #define CHECKSUM_KEY_RESULTS     2
 #define CHECKSUM_KEY_ITEMS       3
-#define CHECKSUM_KEY_KEYNAMES    4  /* bucket scan: NUL-separated key names */
+#define CHECKSUM_KEY_KEYNAMES    4  /* bucket scan: NUL-separated names of
+                                     * the key columns, then of the hashed */
 #define CHECKSUM_KEY_BUCKETS     5  /* bucket scan: pg_atomic_uint64[2 * nbuckets] */
 #define CHECKSUM_KEY_WANTED      6  /* row scan: bool[nbuckets] */
 #define CHECKSUM_KEY_STS         7  /* row scan: SharedTuplestore */
@@ -105,6 +107,8 @@ typedef struct ChecksumDiffParallelScan
     uint32      nbuckets;
     int         nkeys;
     char      **keynames;
+    int         ncolumns;
+    char      **columns;
     uint32      blocks_per_range;
     bool        rows;
     const bool *wanted;         /* rows: NULL for every bucket */
@@ -119,7 +123,7 @@ extern void pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallel
 /* checksum_diff.c: one participant's share of a parallel diff scan */
 struct SharedTuplestoreAccessor;
 extern void pg_table_bucket_parallel_task(ChecksumParallelState *pstate,
-                                          char **keynames,
+                                          char **keynames, char **columns,
                                           pg_atomic_uint64 *shared,
                                           const bool *wanted,
                                           struct SharedTuplestoreAccessor *rows,

@@ -49,6 +49,8 @@ typedef struct LogicalRowHasher
 
 extern void logical_row_hasher_init(LogicalRowHasher *hasher,
                                     Relation rel, TupleDesc order_desc);
+extern void logical_row_hasher_limit_virtual(LogicalRowHasher *hasher,
+                                             const bool *needed);
 extern bool logical_columns_same_order(TupleDesc tupdesc, TupleDesc order_desc);
 extern uint64 logical_row_hash(LogicalRowHasher *hasher, HeapTuple tuple,
                                ChecksumAlgo algo);

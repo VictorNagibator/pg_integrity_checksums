@@ -57,6 +57,16 @@ The complete history is in
 [Changes](https://github.com/VictorNagibator/pg_integrity_checksums/blob/main/Changes).
 These notes cover what to check when upgrading.
 
+### Unreleased (2.11.0)
+
+- **Checksums of chosen columns.**  `pg_table_columns_checksum` is new, and
+  `pg_table_bucket_checksums` and `pg_table_row_checksums` take an optional
+  `columns` argument.  Values do not change unless you pass it.
+- **The update re-creates these two functions.**  A view or function that
+  depends on them makes the update fail; drop it first and re-create it
+  afterwards.  Privileges changed on them are lost: `PUBLIC` can execute them
+  again, as by default.
+
 ### 2.10.0
 
 - **Parallel row and block range checksums.**  With

@@ -138,6 +138,7 @@ func runConfigShow(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "baseline: %s\n", valueOrDash(p.Baseline))
 	fmt.Fprintf(stdout, "output: %s\n", valueOrDash(p.Output))
+	fmt.Fprintf(stdout, "key_file: %s\n", valueOrDash(p.KeyFile))
 	fmt.Fprintf(stdout, "schema: %s\n", joinOrDash(p.Schemas))
 	fmt.Fprintf(stdout, "exclude_schema: %s\n", joinOrDash(p.ExcludeSchemas))
 	fmt.Fprintf(stdout, "table: %s\n", joinOrDash(p.Tables))

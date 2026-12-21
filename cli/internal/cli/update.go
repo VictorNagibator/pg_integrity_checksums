@@ -29,6 +29,7 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	formatValue := fs.String("format", "text", "text, json or junit")
 	outputPath := fs.String("output", "-", "diff report file, or - for stdout")
 	showOK := fs.Bool("show-ok", false, "include unchanged objects")
+	keyFile := fs.String("key-file", "", keyFileUsage)
 	workers := fs.Int("workers", 0, "pg_integrity_checksums.workers")
 	timeout := fs.Duration("timeout", 0, "statement timeout")
 	quiet := fs.Bool("quiet", false, "suppress progress")
@@ -91,6 +92,10 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, "error: refusing to replace baseline without --yes (use --dry-run to preview)")
 		return 4
 	}
+	key, err := signingKey(*keyFile, set["key-file"], profilePath(base, profile.KeyFile))
+	if err != nil {
+		return commandError(stderr, err)
+	}
 	if sameFilePath(*outputPath, *baselinePath) {
 		return commandError(stderr, errors.New("--output must not overwrite the baseline file"))
 	}
@@ -100,10 +105,13 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	defer closeOutput()
 
-	oldB, err := baseline.Load(*baselinePath)
+	oldB, err := loadBaseline(*baselinePath, key, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: invalid baseline: %v\n", err)
 		return 3
+	}
+	if oldB.Signature != "" && key == nil && !*dryRun {
+		return commandError(stderr, errors.New("the baseline is signed; update needs its key (--key-file or "+keyEnv+")"))
 	}
 	db, err := pgdb.OpenWithOptions(ctx, *dsn, pgdb.ConnectOptions{
 		Timeout:         *connectTimeout,
@@ -157,7 +165,7 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		}
 		return 0
 	}
-	if err := baseline.Save(*baselinePath, newB, stdout); err != nil {
+	if err := baseline.SaveSigned(*baselinePath, newB, stdout, key); err != nil {
 		return commandError(stderr, err)
 	}
 	if !*quiet {

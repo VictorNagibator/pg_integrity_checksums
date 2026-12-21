@@ -20,6 +20,8 @@ func runDiff(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	formatValue := "text"
 	outputPath := "-"
+	keyFile := ""
+	keyFileGiven := false
 	showOK := false
 	noFail := false
 	files := make([]string, 0, 2)
@@ -46,6 +48,14 @@ func runDiff(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			outputPath = args[i]
 		case strings.HasPrefix(a, "--output="):
 			outputPath = strings.TrimPrefix(a, "--output=")
+		case a == "--key-file":
+			i++
+			if i >= len(args) {
+				return commandError(stderr, errors.New("--key-file requires a value"))
+			}
+			keyFile, keyFileGiven = args[i], true
+		case strings.HasPrefix(a, "--key-file="):
+			keyFile, keyFileGiven = strings.TrimPrefix(a, "--key-file="), true
 		case a == "--show-ok":
 			showOK = true
 		case a == "--no-fail":
@@ -68,6 +78,10 @@ func runDiff(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return commandError(stderr, err)
 	}
+	key, err := signingKey(keyFile, keyFileGiven, "")
+	if err != nil {
+		return commandError(stderr, err)
+	}
 	if sameFilePath(outputPath, files[0]) || sameFilePath(outputPath, files[1]) {
 		return commandError(stderr, errors.New("--output must not overwrite a baseline input"))
 	}
@@ -76,12 +90,12 @@ func runDiff(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return commandError(stderr, err)
 	}
 	defer closeOutput()
-	oldB, err := baseline.Load(files[0])
+	oldB, err := loadBaseline(files[0], key, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: invalid old baseline: %v\n", err)
 		return 3
 	}
-	newB, err := baseline.Load(files[1])
+	newB, err := loadBaseline(files[1], key, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: invalid new baseline: %v\n", err)
 		return 3

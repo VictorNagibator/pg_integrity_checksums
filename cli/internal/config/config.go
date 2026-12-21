@@ -33,6 +33,7 @@ type Profile struct {
 	Hash                 string   `yaml:"hash"`
 	Baseline             string   `yaml:"baseline"`
 	Output               string   `yaml:"output"`
+	KeyFile              string   `yaml:"key_file"`
 	Schemas              []string `yaml:"schema"`
 	SchemasPlural        []string `yaml:"schemas"`
 	ExcludeSchemas       []string `yaml:"exclude_schema"`

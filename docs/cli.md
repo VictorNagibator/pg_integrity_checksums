@@ -164,6 +164,7 @@ profiles:
     exclude_table: [audit.*]
     baseline: baselines/prod.json
     output: baselines/prod.json
+    key_file: /etc/pgics/baseline.key   # signs the baseline
     workers: 4
     hash: fnv64
     timeout: 5m
@@ -182,8 +183,8 @@ PGICS_PROFILE=prod pg_integrity_checksums verify
 ```
 
 Precedence: command-line flags, environment, profile, built-in defaults.
-`PGICS_CONFIG` and `--config` select the file.  Relative `baseline` and
-`output` paths resolve against the config file directory.  `env:NAME` DSNs
+`PGICS_CONFIG` and `--config` select the file.  Relative `baseline`,
+`output` and `key_file` paths resolve against the config file directory.  `env:NAME` DSNs
 read a connection string from the environment.
 
 ### Encrypted connections
@@ -848,6 +849,7 @@ Rules:
 - `baseline_id` is `sha256:` plus the SHA-256 of the canonical JSON encoding
   of `kind`, `hash` (when present), `extension_version`, `postgres_version`,
   `database` and the sorted object list without `stats`.
+- `signature` is present in a [signed baseline](#signed-baselines).
 - Physical baselines additionally contain `system_identifier` (string) and
   `database_oid` (number).
 - Unknown fields are rejected only by schema validation tooling; the CLI
@@ -855,6 +857,34 @@ Rules:
 
 The full JSON Schemas are in `docs/baseline-v1.schema.json` and
 `docs/baseline-v2.schema.json`.
+
+### Signed baselines
+
+`baseline_id` finds an accidental change, but anyone who can write the baseline
+can also compute it anew.  To detect that, sign the baseline with a secret key:
+
+```bash
+openssl rand -hex 32 > baseline.key && chmod 600 baseline.key
+pg_integrity_checksums capture --key-file baseline.key --db "$DATABASE_URL" --output baseline.json
+pg_integrity_checksums verify  --key-file baseline.key --db "$DATABASE_URL" --baseline baseline.json
+```
+
+The key comes from `--key-file`, from the variable `PGICS_BASELINE_KEY` (the key
+itself, for CI secrets) or from `key_file` in the profile, in this order.  It is
+at least 16 bytes long; line ends after it are ignored.  `capture` and `update`
+then sign what they write, and `verify`, `update`, `diff` and `show` exit with 3
+when a baseline is not signed, was changed, or was signed with another key.
+
+- An unusable key is an error, also an empty `PGICS_BASELINE_KEY`, which is what
+  a CI secret that does not exist expands to.
+- Without a key, a signed baseline is read with a warning, and `update` does not
+  replace it.
+- The signature is an HMAC-SHA256 of all the fields, `stats` and `scope`
+  included, whatever the formatting.  Who can verify can also sign, so keep the
+  key away from those who may change the baseline or the database.
+- An older baseline that was signed with the same key is still valid.  If
+  somebody could put one back, check `created_at` in the output of `show`.
+- To sign an existing baseline or to change the key, capture it again.
 
 ## Semantics
 

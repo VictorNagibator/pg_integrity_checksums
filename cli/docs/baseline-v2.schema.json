@@ -29,6 +29,11 @@
       "type": "string",
       "pattern": "^sha256:[0-9a-f]{64}$"
     },
+    "signature": {
+      "description": "HMAC-SHA256 of the document without this field, when captured with a signing key.",
+      "type": "string",
+      "pattern": "^hmac-sha256:[0-9a-f]{64}$"
+    },
     "created_at": {
       "type": "string",
       "format": "date-time"

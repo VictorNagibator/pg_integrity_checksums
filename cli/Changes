@@ -20,6 +20,12 @@ Unreleased
       more arguments (args) and, pinned to a release tag, downloads that
       release's binary and checks its signature.  It built the CLI with Go
       on every run.
+    - Signed baselines: with a key from --key-file, PGICS_BASELINE_KEY or
+      key_file in a profile, capture and update sign the baseline
+      (HMAC-SHA256), and verify, update, diff and show refuse one that is
+      not signed, was changed or was signed with another key.  Without a
+      key nothing changes, except that a signed baseline gives a warning
+      and update does not replace it.
     - Fix: a malformed glob in a filter (--exclude-table 'app.[secret') is
       an error.  It used to match nothing, silently: an excluded table was
       captured, and an included one left out.  config validate checks the

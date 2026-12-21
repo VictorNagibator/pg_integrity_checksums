@@ -32,6 +32,7 @@ func runCapture(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	includeSystem := fs.Bool("include-system", false, "include system schemas")
 	noIndexes := fs.Bool("no-indexes", false, "do not capture indexes")
 	noSequences := fs.Bool("no-sequences", false, "do not capture sequences")
+	keyFile := fs.String("key-file", "", keyFileUsage)
 	workers := fs.Int("workers", 0, "pg_integrity_checksums.workers")
 	timeout := fs.Duration("timeout", 0, "statement timeout, e.g. 5m")
 	strict := fs.Bool("strict", false, "fail when an object cannot be checksummed")
@@ -128,6 +129,10 @@ func runCapture(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return commandError(stderr, errors.New("--timeout must be >= 0"))
 	}
 
+	key, err := signingKey(*keyFile, set["key-file"], profilePath(base, profile.KeyFile))
+	if err != nil {
+		return commandError(stderr, err)
+	}
 	scope := baseline.NewScope()
 	scope.Schemas = append(scope.Schemas, schemas...)
 	scope.ExcludeSchemas = append(scope.ExcludeSchemas, excludeSchemas...)
@@ -167,7 +172,7 @@ func runCapture(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	if err != nil {
 		return commandError(stderr, err)
 	}
-	if err := baseline.Save(*output, b, stdout); err != nil {
+	if err := baseline.SaveSigned(*output, b, stdout, key); err != nil {
 		return commandError(stderr, err)
 	}
 	if !*quiet {

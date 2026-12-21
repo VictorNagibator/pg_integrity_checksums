@@ -65,6 +65,8 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	sequences := fs.Bool("sequences", false, "compare sequences too (extension 2.9.0 or later)")
 	preflight := fs.Bool("preflight", false, "first check what makes equal data differ: versions, encodings, replication state")
 	waitCatchup := fs.Duration("wait-catchup", 0, "wait up to this long for the logical replica target to confirm source's WAL position (0: do not wait)")
+	var slots stringList
+	fs.Var(&slots, "slot", "replication slot on source that --wait-catchup waits for (repeatable; default: the slots of target's subscriptions)")
 	recheck := fs.Duration("recheck", 0, "after this delay compare the differing rows again and drop those that were in flight (0: do not)")
 	workers := fs.Int("workers", 0, "pg_integrity_checksums.workers on both servers")
 	timeout := fs.Duration("timeout", 0, "statement timeout")
@@ -134,6 +136,10 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return commandError(stderr, errors.New("--max-rows, --workers, --timeout, --connect-timeout, --wait-catchup and --recheck must be >= 0"))
 	}
 
+	if len(slots) > 0 && *waitCatchup == 0 {
+		return commandError(stderr, errors.New("--slot needs --wait-catchup"))
+	}
+
 	scope := baseline.Scope{
 		Schemas:        schemas,
 		ExcludeSchemas: excludeSchemas,
@@ -166,12 +172,12 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	defer targetDB.Close()
 
-	run := compareRun{sourceDB: sourceDB, targetDB: targetDB, sideOpts: sideOpts, wait: *waitCatchup}
+	run := compareRun{sourceDB: sourceDB, targetDB: targetDB, sideOpts: sideOpts, wait: *waitCatchup, slots: slots}
 	defer run.close()
 	if !*quiet {
 		run.info = func(format string, args ...any) { fmt.Fprintf(stderr, format+"\n", args...) }
 	}
-	if err := run.prepare(ctx, *preflight); err != nil {
+	if err := run.prepare(ctx, *preflight, scope); err != nil {
 		return commandError(stderr, err)
 	}
 	if err := run.open(ctx); err != nil {
@@ -211,10 +217,10 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	if report.Summary.Tables+len(report.Sequences) == 0 && len(schemas)+len(tables) > 0 {
 		return commandError(stderr, errors.New("no table of either database matches the scope"))
 	}
+	// When the recheck cannot run, the first comparison is still reported.
+	var recheckErr error
 	if *recheck > 0 {
-		if err := run.recheck(ctx, *recheck, scope, &report); err != nil {
-			return commandError(stderr, err)
-		}
+		recheckErr = run.recheck(ctx, *recheck, scope, &report)
 	}
 	switch *formatValue {
 	case "json":
@@ -226,6 +232,9 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	if err != nil {
 		return commandError(stderr, err)
+	}
+	if recheckErr != nil {
+		return commandError(stderr, fmt.Errorf("--recheck: %w; the report is that of the first comparison", recheckErr))
 	}
 	if err := metrics.compare(*profileName, report, report.HasDifferences()); err != nil {
 		return commandError(stderr, err)
@@ -278,7 +287,7 @@ func (c *compareRun) close() {
 
 // prepare does what --preflight and --wait-catchup ask for before the
 // comparison.
-func (c *compareRun) prepare(ctx context.Context, preflight bool) error {
+func (c *compareRun) prepare(ctx context.Context, preflight bool, scope baseline.Scope) error {
 	if !preflight && c.wait == 0 {
 		return nil
 	}
@@ -286,7 +295,7 @@ func (c *compareRun) prepare(ctx context.Context, preflight bool) error {
 		return err
 	}
 	if preflight {
-		p, err := compare.CheckPrerequisites(ctx, c.source, c.target)
+		p, err := compare.CheckPrerequisites(ctx, c.source, c.target, scope)
 		if err != nil {
 			return fmt.Errorf("--preflight: %w", err)
 		}
@@ -305,9 +314,11 @@ func (c *compareRun) prepare(ctx context.Context, preflight bool) error {
 	if c.wait == 0 {
 		return nil
 	}
-	var err error
-	if c.slots, err = compare.SubscriptionSlots(ctx, c.target); err != nil {
-		return fmt.Errorf("--wait-catchup: %w", err)
+	if len(c.slots) == 0 {
+		var err error
+		if c.slots, err = compare.SubscriptionSlots(ctx, c.target); err != nil {
+			return fmt.Errorf("--wait-catchup: %w", err)
+		}
 	}
 	return c.waitForCatchup(ctx)
 }

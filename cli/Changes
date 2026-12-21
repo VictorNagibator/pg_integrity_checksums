@@ -7,7 +7,10 @@ Unreleased
       that were in flight; --wait-catchup DURATION waits until a logical
       replica has confirmed the source's WAL position; --preflight checks
       versions, encodings and the replication state first.  These were only
-      in the mcp command.
+      in the mcp command.  --slot names the slots to wait for when the
+      target also subscribes to another publisher.
+    - Change: check_prerequisites of the mcp command reports what concerns
+      only tables outside the configured scope as a warning, not an error.
     - Feature: compare --sequences compares sequences too.
     - Feature: verify and compare --metrics-file FILE.prom write the result as
       Prometheus metrics for the textfile collector of node_exporter.

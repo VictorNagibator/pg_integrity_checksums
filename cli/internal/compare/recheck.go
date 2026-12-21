@@ -54,10 +54,13 @@ func RecheckReport(ctx context.Context, source, target *pgdb.Side, scope baselin
 			}
 		}
 		slices.Sort(t.DifferingBuckets)
+		t.RowsInBuckets = 0
+		for _, b := range t.DifferingBuckets {
+			t.RowsInBuckets += t.bucketRows[b]
+		}
 		t.ResolvedRows = max(before-len(t.Rows), 0)
 		if len(t.Rows) == 0 {
 			t.Status = Equal
-			t.RowsInBuckets = 0
 			t.RowsListed = false
 		}
 	}

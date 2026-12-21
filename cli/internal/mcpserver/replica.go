@@ -49,7 +49,7 @@ func (s *Server) checkPrerequisites(ctx context.Context, _ *mcp.CallToolRequest,
 		return nil, compare.Prerequisites{}, err
 	}
 	defer ss.close()
-	out, err := compare.CheckPrerequisites(ctx, ss.source, ss.target)
+	out, err := compare.CheckPrerequisites(ctx, ss.source, ss.target, s.cfg.Scope)
 	return nil, out, err
 }
 

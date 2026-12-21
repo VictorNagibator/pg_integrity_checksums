@@ -12,6 +12,8 @@ Unreleased
     - Change: check_prerequisites of the mcp command reports what concerns
       only tables outside the configured scope as a warning, not an error.
     - Feature: compare --sequences compares sequences too.
+    - Feature: verify and compare --metrics-file FILE.prom write the result as
+      Prometheus metrics for the textfile collector of node_exporter.
     - Feature: compare --format junit.  A profile with format: junit now
       applies to compare, which ignored it and wrote text.
     - Fix: a malformed glob in a filter (--exclude-table 'app.[secret') is

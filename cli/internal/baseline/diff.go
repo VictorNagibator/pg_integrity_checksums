@@ -55,7 +55,7 @@ func Diff(oldObjects, currentObjects []Object) ([]Change, Summary) {
 
 	// Walk the union once so missing and new objects are reported from either
 	// side of the comparison.
-	keys := make(map[string]bool, len(oldMap)+len(currentMap))
+	keys := make(map[string]bool, len(currentMap))
 	for k := range oldMap {
 		keys[k] = true
 	}

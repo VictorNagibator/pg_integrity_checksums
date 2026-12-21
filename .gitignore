@@ -43,6 +43,9 @@ site/
 # Python virtualenv for the documentation site
 .venv/
 
+# Damaged files kept by test/fuzz
+fuzz-failures/
+
 # Personal Claude Code settings and worktrees
 .claude/settings.local.json
 .claude/worktrees/

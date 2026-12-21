@@ -162,6 +162,35 @@ from the PostgreSQL source tree and run `make installcheck`; the steps are in
 `.github/workflows/analysis.yml`.  The whole suite takes about 15-30 minutes
 under memcheck.
 
+### Damaged pages
+
+`test/fuzz/corrupt_pages.py` overwrites small tables and indexes with damaged
+copies of their pages and calls every checksum function on them.  An error or a
+checksum is a good answer; a backend that crashes, or a call that a 30 second
+timeout has to stop, is a bug.  Build PostgreSQL and the extension with
+sanitizers, which turn a stray read into a crash:
+
+```bash
+bash .github/scripts/build-postgres.sh 19 asan "$PWD/.tools/pg19-asan"
+export PG_CONFIG="$PWD/.tools/pg19-asan/bin/pg_config"
+export ASAN_OPTIONS=detect_leaks=0:abort_on_error=1
+make clean
+make install with_llvm=no LDFLAGS="-fsanitize=address,undefined" \
+    CFLAGS="-O1 -g -fPIC -fsanitize=address,undefined -fno-omit-frame-pointer"
+test/fuzz/corrupt_pages.py --minutes 5
+make clean      # the objects need the sanitizer runtime
+```
+
+It starts its own server in a temporary directory.  The damage depends on the
+seed, the round and the relation only: repeat a failure with
+`--seed N --first-round R --rounds 1`.  The damaged file and the server's report
+are kept in `fuzz-failures/`.  The values of a column are only damaged for the
+physical checksums, because a type's send function in PostgreSQL trusts them.
+Add a fixed bug to `test/t/018_corrupt_tuple.pl`.
+
+It runs nightly for 10 minutes on PostgreSQL 12 and 19, and on a pull request
+labelled `fuzz`.
+
 ### Quick checks
 
 `make lint` runs the checks of CI that need no server: C whitespace, spelling,
@@ -217,7 +246,7 @@ of the pinned release or of the build scripts makes a new one.
 | Quality | PRs, `main`, nightly | Coverage (regression tests, uploaded to Codecov) and an ASAN/UBSAN build running every regression test except `parallel` |
 | Golden values | PRs | `scripts/golden.sh` against the target branch on PostgreSQL 12 and 19: fails when a checksum value changes, unless the PR is labelled `changes-values` |
 | CodeQL | every PR and `main` push, weekly | Static analysis of the C and Go sources |
-| C analysis | PRs, `main`, nightly | `clang-tidy` (`.clang-tidy`) against PostgreSQL 12 and 19 headers; nightly, by hand and on PRs labelled `valgrind`, every regression test under Valgrind memcheck on a PostgreSQL 19 built with `USE_VALGRIND` |
+| C analysis | PRs, `main`, nightly | `clang-tidy` (`.clang-tidy`) against PostgreSQL 12 and 19 headers; nightly, by hand and on PRs labelled `valgrind`, every regression test under Valgrind memcheck on a PostgreSQL 19 built with `USE_VALGRIND`; nightly, by hand and on PRs labelled `fuzz`, checksums of [damaged pages](#damaged-pages) with ASAN and UBSan |
 | Big-endian | weekly, manual | Fixed logical baselines (arrays, ranges, multiranges, composites, enums, numeric, text) on s390x (QEMU, PostgreSQL 16) |
 | Release Metadata | PRs, `main` | Version in the control file, `META.json`, `Changes` and upgrade scripts agree |
 | Docs | PRs, `main` | `mkdocs build --strict`; deploys the site from `main` |

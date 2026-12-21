@@ -25,6 +25,7 @@
 #include "checksum_types.h"
 #include "checksum_validation.h"
 #include "checksum_tuple.h"
+#include "checksum_throttle.h"
 
 /*
  * checksum_impl.h holds the data checksum algorithm, so an extension can
@@ -379,6 +380,7 @@ pg_relation_page_checksum_status(PG_FUNCTION_ARGS)
          * VACUUM from truncating the relation underneath the scan.
          */
         nblocks = smgrnblocks(RelationGetSmgr(rel), forknum);
+        checksum_throttle_begin();
 
         for (blkno = 0; blkno < nblocks; blkno++)
         {
@@ -390,6 +392,8 @@ pg_relation_page_checksum_status(PG_FUNCTION_ARGS)
             bool        nulls[5] = {false, false, false, false, false};
 
             CHECK_FOR_INTERRUPTS();
+            /* The block before this one was read past the buffer manager. */
+            checksum_throttle_wait(blkno > 0 ? 1 : 0);
 
             page_checksum_read_block(rel, forknum, blkno, true, pagebuf.data,
                                      &calculated, &stored, &is_new);

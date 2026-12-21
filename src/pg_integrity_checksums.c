@@ -29,6 +29,7 @@
 #include "checksum_internal.h"
 #include "checksum_hash.h"
 #include "checksum_types.h"
+#include "checksum_throttle.h"
 
 PG_MODULE_MAGIC;
 
@@ -91,6 +92,17 @@ _PG_init(void)
                              true,
                              PGC_USERSET, 0,
                              NULL, NULL, NULL);
+
+    DefineCustomIntVariable("pg_integrity_checksums.max_read_rate",
+                            "Limits how fast checksum scans read from storage.",
+                            "The limit is per second and for all processes "
+                            "of a parallel scan together.  Blocks found in "
+                            "shared buffers do not count.  Zero means no "
+                            "limit.",
+                            &pg_integrity_checksums_max_read_rate,
+                            0, 0, INT_MAX,
+                            PGC_USERSET, GUC_UNIT_KB,
+                            NULL, NULL, NULL);
 
     CacheRegisterSyscacheCallback(TYPEOID, logical_type_cache_invalidate, 0);
 

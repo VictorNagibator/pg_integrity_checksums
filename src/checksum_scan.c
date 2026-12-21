@@ -28,6 +28,7 @@
 #include "checksum_parallel.h"
 #include "checksum_progress.h"
 #include "checksum_scan.h"
+#include "checksum_throttle.h"
 
 /* Check for interrupts once per this many blocks (must be a power of two). */
 #define SCAN_INTERRUPT_INTERVAL 64
@@ -115,6 +116,8 @@ checksum_block_reader_begin(ChecksumBlockReader *reader, Relation rel,
     reader->stream = NULL;
     reader->nread = 0;
 
+    checksum_throttle_begin();
+
     /*
      * A parallel scan reports the blocks claimed by all participants out of
      * the whole relation; a serial one the blocks of its range.
@@ -148,12 +151,16 @@ Buffer
 checksum_block_reader_next(ChecksumBlockReader *reader)
 {
     Buffer      buf;
+#if PG_VERSION_NUM < 170000
+    BlockNumber blkno;
+#endif
+
+    checksum_throttle_wait(0);
 
 #if PG_VERSION_NUM >= 170000
     buf = read_stream_next_buffer(reader->stream, NULL);
 #else
-    BlockNumber blkno = block_source_next(reader->src);
-
+    blkno = block_source_next(reader->src);
     if (blkno == InvalidBlockNumber)
         return InvalidBuffer;
     buf = ReadBufferExtended(reader->rel, MAIN_FORKNUM, blkno, RBM_NORMAL,

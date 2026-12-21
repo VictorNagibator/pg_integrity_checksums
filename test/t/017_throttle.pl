@@ -78,6 +78,23 @@ foreach my $case (
     cmp_ok($seconds, '>=', $min, "$name: the limit is for all processes together");
 }
 
+# The last block of a fork counts: most of these relations have only one.
+$node->safe_psql('postgres', q{
+    DO $$ BEGIN
+        FOR i IN 1..200 LOOP
+            EXECUTE format('CREATE TABLE small_%s AS SELECT 1 AS id', i);
+        END LOOP;
+    END $$;
+    CHECKPOINT;
+});
+my (undef, $small_seconds) = cold(
+    q{SET pg_integrity_checksums.max_read_rate = '1MB';},
+    q{SELECT count(*) FROM pg_class c
+      CROSS JOIN LATERAL pg_relation_page_checksum_status(c.oid::regclass, 'main', true) s
+      WHERE c.relname LIKE 'small%'});
+cmp_ok($small_seconds, '>=', 0.8 * 200 * 8192 / (1024 * 1024),
+    'verification of many small relations: the limit holds');
+
 # A sleeping scan can be cancelled, and leaves no debt to the next one: at
 # 8 kB per second it has read minutes ahead.
 $node->restart;

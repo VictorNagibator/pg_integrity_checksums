@@ -392,11 +392,14 @@ pg_relation_page_checksum_status(PG_FUNCTION_ARGS)
             bool        nulls[5] = {false, false, false, false, false};
 
             CHECK_FOR_INTERRUPTS();
-            /* The block before this one was read past the buffer manager. */
-            checksum_throttle_wait(blkno > 0 ? 1 : 0);
 
             page_checksum_read_block(rel, forknum, blkno, true, pagebuf.data,
                                      &calculated, &stored, &is_new);
+            /*
+             * The block was read past the buffer manager.  Count it now, not
+             * before the next one: the last block of a fork counts too.
+             */
+            checksum_throttle_wait(1);
 
             if (is_new)
                 status = "new";

@@ -68,7 +68,7 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	recheck := fs.Duration("recheck", 0, "after this delay compare the differing rows again and drop those that were in flight (0: do not)")
 	workers := fs.Int("workers", 0, "pg_integrity_checksums.workers on both servers")
 	timeout := fs.Duration("timeout", 0, "statement timeout")
-	formatValue := fs.String("format", "text", "text or json")
+	formatValue := fs.String("format", "text", "text, json or junit")
 	outputPath := fs.String("output", "-", "report file, or - for stdout")
 	showOK := fs.Bool("show-ok", false, "include equal tables in the text report")
 	noFail := fs.Bool("no-fail", false, "exit 0 even when the databases differ")
@@ -103,9 +103,7 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	*includeSystem = boolValue(set, "include-system", *includeSystem, profile.IncludeSystem)
 	*workers = intValue(set, "workers", *workers, profile.Workers)
 	*showOK = boolValue(set, "show-ok", *showOK, profile.ShowOK)
-	// A profile is shared with verify, whose formats include junit: only a
-	// format compare knows is taken from it.
-	if !set["format"] && (profile.Format == "text" || profile.Format == "json") {
+	if !set["format"] && profile.Format != "" {
 		*formatValue = profile.Format
 	}
 	if !set["timeout"] && profile.Timeout != "" {
@@ -125,8 +123,8 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	if *sourceDSN == "" || *targetDSN == "" {
 		return commandError(stderr, errors.New("source and target are required (--source and --target, or source and target in the profile)"))
 	}
-	if *formatValue != "text" && *formatValue != "json" {
-		return commandError(stderr, fmt.Errorf("invalid --format %q (want text or json)", *formatValue))
+	if *formatValue != "text" && *formatValue != "json" && *formatValue != "junit" {
+		return commandError(stderr, fmt.Errorf("invalid --format %q (want text, json or junit)", *formatValue))
 	}
 	if *buckets < 0 || *buckets > tablediff.MaxBuckets {
 		return commandError(stderr, fmt.Errorf("--buckets must be between 0 and %d", tablediff.MaxBuckets))
@@ -213,14 +211,16 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return commandError(stderr, err)
 		}
 	}
-	if *formatValue == "json" {
-		if err := encodeJSON(out, report); err != nil {
-			return commandError(stderr, err)
-		}
-	} else {
-		if err := writeText(out, func(w io.Writer) { writeCompareText(w, report, *showOK) }); err != nil {
-			return commandError(stderr, err)
-		}
+	switch *formatValue {
+	case "json":
+		err = encodeJSON(out, report)
+	case "junit":
+		err = writeCompareJUnit(out, report)
+	default:
+		err = writeText(out, func(w io.Writer) { writeCompareText(w, report, *showOK) })
+	}
+	if err != nil {
+		return commandError(stderr, err)
 	}
 	if !*noFail && report.HasDifferences() {
 		return 1

@@ -242,7 +242,7 @@ The implementation is split into a small set of translation units in `src/`; ins
 | `checksum_database_relation.c` | one relation of a database scan: locking, errors and skipped relations; dispatch of a range of relations (also used by parallel workers) |
 | `checksum_database_group.c` | grouped logical database scan: a table and its indexes in one heap pass, and the ordering that forms the groups |
 | `checksum_utility.c` | generic data/text checksum helpers |
-| `checksum_diff.c` | key bucket, row and block range checksums for locating differing rows |
+| `checksum_diff.c` | checksums of chosen columns; key bucket, row and block range checksums for locating differing rows |
 | `checksum_sequence.c` | logical sequence checksums (definition plus `last_value`/`is_called`) |
 | `checksum_progress.c` | progress of running scans in the backend status, and `pg_integrity_checksums_progress()` |
 | `checksum_internal.h` | core definitions every module uses: algorithms, accumulators, database scan items, PostgreSQL 12 compatibility, backend helpers |

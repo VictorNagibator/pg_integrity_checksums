@@ -22,8 +22,9 @@ New to the extension? Read [Getting started](getting-started.md) and
 | Database, per relation | `pg_database_physical_checksums(boolean, boolean, regclass[], text)` / `pg_database_logical_checksums(boolean, boolean, regclass[], text, boolean)` | same functions (`algorithm` defaults to `fnv32`) |
 | Progress of running scans | — | `pg_integrity_checksums_progress()` |
 | Data/text | `pg_data_checksum(bytea, bigint, text)` / `pg_text_checksum(text, bigint, text)` | `pg_data_checksum(bytea, integer)` / `pg_text_checksum(text, integer)` |
-| Key buckets (logical) | `pg_table_bucket_checksums(regclass, integer, text[], text)` | — |
-| Rows of buckets (logical) | `pg_table_row_checksums(regclass, integer, integer[], text[], text)` | — |
+| Chosen columns of a table (logical) | `pg_table_columns_checksum(regclass, text[], text)` | — |
+| Key buckets (logical) | `pg_table_bucket_checksums(regclass, integer, text[], text, text[])` | — |
+| Rows of buckets (logical) | `pg_table_row_checksums(regclass, integer, integer[], text[], text, text[])` | — |
 | Block ranges (logical) | `pg_table_block_checksums(regclass, integer, text)` | — |
 
 The generic API returns `bytea` and accepts `fnv32`, `fnv64`, `crc32c` or
@@ -638,6 +639,37 @@ PostgreSQL's built-in 16-bit page checksum.
 
 ---
 
+## Checksums of chosen columns
+
+**`pg_table_columns_checksum(relname regclass, columns text[], algorithm text DEFAULT 'fnv64') -> bytea`**
+
+The logical checksum of the table as if it had only `columns`, in that order
+(since 2.11).  Use it when two copies are expected to differ in some columns
+(`updated_at`, a column that only one side has) or declare them in another
+order.  With every column in table order it equals
+`pg_table_logical_checksum(relname, algorithm)`.
+
+`columns` holds column names, not quoted identifiers; each may be listed once,
+and an empty list is an error.  The order matters: pass the same list on both
+sides.  The function requires `SELECT` on the whole table and uses parallel
+workers like `pg_table_logical_checksum`.
+
+```sql
+SELECT pg_table_columns_checksum('orders', '{id,customer_id,amount}');
+
+-- Every column but updated_at, in name order, so that the result does not
+-- depend on the column order of the table.
+SELECT pg_table_columns_checksum('orders',
+    (SELECT array_agg(attname::text ORDER BY attname COLLATE "C")
+     FROM pg_attribute
+     WHERE attrelid = 'orders'::regclass AND attnum > 0
+       AND NOT attisdropped AND attname <> 'updated_at'));
+```
+
+A column left out is not checked at all: a difference in it stays unnoticed.
+To find the rows that differ, pass the same list as `columns` to the functions
+below.
+
 ## Finding differing rows
 
 A table checksum tells *that* two copies of a table differ.  These three
@@ -662,7 +694,7 @@ aggregated like `pg_table_logical_checksum`: the checksum of one bucket that
 holds every row equals `pg_table_logical_checksum(relname, algorithm)`, and an
 empty bucket has the checksum of an empty table.
 
-**`pg_table_bucket_checksums(relname regclass, buckets integer, key_columns text[] DEFAULT NULL, algorithm text DEFAULT 'fnv64')`**
+**`pg_table_bucket_checksums(relname regclass, buckets integer, key_columns text[] DEFAULT NULL, algorithm text DEFAULT 'fnv64', columns text[] DEFAULT NULL)`**
 **`-> TABLE(bucket integer, row_count bigint, checksum bytea)`**
 
 Hashes the key of every visible row and returns one logical checksum per
@@ -683,6 +715,11 @@ the same key on both sides: when only one side has a primary key, pass
 `key_columns` explicitly.  With the whole row as the key a changed row shows up
 as a missing and an extra row.
 
+`columns` (since 2.11) limits the checksums to these columns, in that order,
+as in [`pg_table_columns_checksum`](#checksums-of-chosen-columns).  It does not
+change the key, unless the whole row is the key: then the key is made of
+`columns`.
+
 Buckets are equal ranges of the 64-bit key hash: bucket `b` of `n` contains
 exactly the buckets `b*k` to `b*k+k-1` of `n*k`.  A comparison can therefore
 be refined by multiplying the number of buckets.  Pick `n` so that a bucket
@@ -697,20 +734,20 @@ SELECT * FROM pg_table_bucket_checksums('order_lines', 256,
                                         '{order_id,line_no}', 'fnv32');
 ```
 
-**`pg_table_row_checksums(relname regclass, buckets integer DEFAULT 1, only_buckets integer[] DEFAULT NULL, key_columns text[] DEFAULT NULL, algorithm text DEFAULT 'fnv64')`**
+**`pg_table_row_checksums(relname regclass, buckets integer DEFAULT 1, only_buckets integer[] DEFAULT NULL, key_columns text[] DEFAULT NULL, algorithm text DEFAULT 'fnv64', columns text[] DEFAULT NULL)`**
 **`-> TABLE(bucket integer, key_hash bytea, key text, row_checksum bytea, ctid tid, tableoid regclass)`**
 
 One row per visible row whose bucket is in `only_buckets` (every row when it
 is `NULL`), in physical order for a serial scan and in no particular order
-with parallel workers: add `ORDER BY` when the order matters.  `buckets` and `key_columns` must be the values
-passed to `pg_table_bucket_checksums`.
+with parallel workers: add `ORDER BY` when the order matters.  `buckets`, `key_columns` and `columns` must be the
+values passed to `pg_table_bucket_checksums`.
 
 | Column | Meaning |
 |---|---|
 | `bucket` | the row's bucket |
 | `key_hash` | 64-bit canonical hash of the key; portable, compare rows by it |
 | `key` | the key as record text, for example `(42)` or `(7,abc)`; produced by the output functions, so it depends on settings such as `DateStyle` |
-| `row_checksum` | logical checksum of the row, as `pg_tuple_logical_checksum(relname, ctid, algorithm)` |
+| `row_checksum` | logical checksum of the row, as `pg_tuple_logical_checksum(relname, ctid, algorithm)`, or that of `columns` |
 | `ctid`, `tableoid` | where the row is, on this server and in this snapshot (`tableoid` names the partition) |
 
 A key hash that only one side has is a missing or extra row; a key hash with

@@ -298,9 +298,6 @@ pg_integrity_checksums_parallel_worker_main(dsm_segment *seg, shm_toc *toc)
 
                 while (pg_integrity_checksums_parallel_consume(state, 1, &start, &end))
                 {
-                    /* Only the leader reports; see checksum_progress.c. */
-                    checksum_progress_relations_claimed(Min(pg_atomic_read_u32(&state->next_item),
-                                                            state->nitems));
                     compute_database_items(items, start, end, physical,
                                            state->algo, &agg,
                                            &myresult->skipped);
@@ -562,8 +559,12 @@ pg_integrity_checksums_parallel_scan_database(bool physical,
          * the items, which is copied back once everybody has finished.
          */
         while (pg_integrity_checksums_parallel_consume(state, 1, &start, &end))
+        {
+            checksum_progress_relations_claimed(start, pcxt->nworkers_launched);
             compute_database_items(ditems, start, end, physical, algo, agg,
                                    &local_skipped);
+        }
+        checksum_progress_relations_claimed(nitems, pcxt->nworkers_launched);
 
         if (pcxt->nworkers_launched > 0)
             WaitForParallelWorkersToFinish(pcxt);

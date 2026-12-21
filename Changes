@@ -2,6 +2,10 @@ Revision history for pg_integrity_checksums (formerly pg_checksums)
 
 Unreleased
 
+    - pg_integrity_checksums.max_read_rate limits how fast scans read from
+      storage, for example '50MB' per second.  It covers TOAST values, page
+      verification and all processes of a parallel scan together; blocks
+      found in shared buffers do not count.  The default is no limit.
     - pg_table_columns_checksum(): the logical checksum of chosen columns of a
       table, for copies that are expected to differ in the others (such as
       updated_at) or that declare their columns in another order.

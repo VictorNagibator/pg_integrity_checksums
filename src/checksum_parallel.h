@@ -46,6 +46,7 @@ typedef struct ChecksumParallelState
     uint32      block_chunk;    /* blocks per claim, block scans only */
     uint32      snapshot_size;
     pg_atomic_uint32 next_item;
+    pg_atomic_uint32 nparticipants;     /* those with work left */
 
     /* CHECKSUM_TASK_TABLE_BUCKETS only */
     uint32      nbuckets;       /* number of key hash buckets */

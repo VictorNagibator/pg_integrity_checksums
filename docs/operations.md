@@ -117,11 +117,13 @@ RESET pg_integrity_checksums.workers;
 
 A serial logical database checksum reads each table once for the table and
 all of its indexes.  A parallel one gives whole relations to the workers, so a
-table and each of its indexes may be read by different workers.  With the
-data in memory the parallel scan finishes sooner; when the scan is bound by
-reading a few large tables from disk, the serial scan reads less.  Table and
-index checksums split the blocks of a single relation across workers and
-benefit from parallelism in both cases.
+table and each of its indexes may be read by different workers.  A relation
+that would take one worker much longer than its share of the database (at
+least 32 MB, and more than half of an even share of what is left without the
+larger ones) is scanned after the others, its blocks split across all workers
+like a table checksum.  With the data in memory the parallel scan finishes
+sooner; when the scan is bound by reading a few large tables from disk, the
+serial scan reads less.
 
 ### Strict mode
 

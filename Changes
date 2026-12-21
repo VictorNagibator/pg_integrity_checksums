@@ -4,6 +4,10 @@ Unreleased
 
     - Security: the release archive on GitHub and the Docker images are signed
       with Sigstore (cosign), as the CLI's already are.
+    - Performance: a parallel database checksum splits the blocks of a large
+      table or index between its workers.  It gave every relation to one
+      worker, so a database that is mostly one large table gained little.
+      Checksum values do not change.
     - Fix: table, row, bucket, block and index checksums of a temporary table
       of another session fail with "cannot access temporary tables of other
       sessions", as reading the table does.  On PostgreSQL 17 and later they
@@ -16,6 +20,9 @@ Unreleased
     - Fix: pg_integrity_checksums_progress() kept showing a database scan
       that had ended, when its error was caught (by a PL/pgSQL exception
       block) and the same statement then computed the checksum of a relation.
+    - Fix: pg_integrity_checksums_progress() counted only the relations of
+      the calling backend as done during a parallel database checksum, not
+      those of its workers.
     - Fix: with strict = off, a relation that cannot be locked (lock_timeout,
       a deadlock) is skipped with a warning or reported as an error row,
       like any other relation that fails.  It aborted the whole database

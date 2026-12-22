@@ -143,6 +143,7 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	// The baseline is about to be replaced by one with current schema
 	// hashes, so a version difference needs no warning here.
 	changes, summary, _ := baseline.DiffBaselines(oldB, newB)
+	warnUncomparedDefinitions(stderr, oldB, newB)
 	if format == "json" {
 		if err := writeDiffJSON(out, oldB, newB, changes, summary, *showOK); err != nil {
 			return commandError(stderr, err)

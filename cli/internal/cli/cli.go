@@ -109,6 +109,16 @@ func warnSchemaHashVersion(stderr io.Writer, remedy string) {
 		"Refresh with %s.\n", remedy)
 }
 
+// warnUncomparedDefinitions says that a changed query of a materialized view
+// is not reported between PostgreSQL major versions.
+func warnUncomparedDefinitions(stderr io.Writer, oldB, newB *baseline.Baseline) {
+	if n := baseline.UncomparedDefinitions(oldB, newB); n > 0 {
+		fmt.Fprintf(stderr, "warning: the queries of %d materialized view(s) are not compared: "+
+			"PostgreSQL %d and %d print them differently (their data, columns and options are compared)\n",
+			n, oldB.PostgresVersion/10000, newB.PostgresVersion/10000)
+	}
+}
+
 // snapshotError reports a failed snapshot.  A baseline that does not match
 // the server (see checkCompatibility) exits with 3, like an invalid baseline;
 // other errors exit with the usual command error code.

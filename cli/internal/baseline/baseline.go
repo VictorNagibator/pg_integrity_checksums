@@ -62,7 +62,8 @@ const (
 	// columns instead of attnum, which a dump/restore changes for tables
 	// that had dropped columns. Version 4 leaves out NOT NULL constraints:
 	// PostgreSQL 18 stores them in pg_constraint and earlier releases do not,
-	// and the column list of the hash has them already.
+	// and the column list of the hash has them already. It also leaves out
+	// the query of a materialized view; see Object.DefinitionHash.
 	SchemaHashVersion = 4
 )
 
@@ -107,6 +108,11 @@ type Object struct {
 	// SchemaHash is a SHA-256 of the portable schema definition: columns,
 	// constraints, partition key, reloptions and (for indexes) indexdef.
 	SchemaHash string `json:"schema_hash,omitempty"`
+	// DefinitionHash is a SHA-256 of the query of a materialized view as the
+	// server prints it. PostgreSQL releases print the same query differently
+	// (16 dropped table names that are not needed), so it is compared only
+	// within one major version.
+	DefinitionHash string `json:"definition_hash,omitempty"`
 	// Stats is table-only change-detection data used by --changed-since.
 	Stats  *TableStats `json:"stats,omitempty"`
 	Reason string      `json:"reason,omitempty"`
@@ -363,6 +369,9 @@ func (b *Baseline) Validate() error {
 		if o.SchemaHash != "" && !schemaHashRE.MatchString(o.SchemaHash) {
 			return fmt.Errorf("object %s: invalid schema_hash %q", o.Identity(), o.SchemaHash)
 		}
+		if o.DefinitionHash != "" && !schemaHashRE.MatchString(o.DefinitionHash) {
+			return fmt.Errorf("object %s: invalid definition_hash %q", o.Identity(), o.DefinitionHash)
+		}
 		if o.Stats != nil {
 			if o.Kind != ObjectTable {
 				return fmt.Errorf("object %s: stats are only valid for tables", o.Identity())
@@ -565,20 +574,52 @@ func SchemaHashesComparable(a, b *Baseline) bool {
 // caller can tell the user that schema changes were not checked.
 func DiffBaselines(oldB, newB *Baseline) (changes []Change, summary Summary, comparable bool) {
 	comparable = SchemaHashesComparable(oldB, newB)
-	if comparable {
-		changes, summary = Diff(oldB.Objects, newB.Objects)
-		return changes, summary, true
+	oldObjects, newObjects := oldB.Objects, newB.Objects
+	if !comparable || !sameMajor(oldB, newB) {
+		oldObjects = withoutHashes(oldObjects, !comparable)
+		newObjects = withoutHashes(newObjects, !comparable)
 	}
-	changes, summary = Diff(withoutSchemaHashes(oldB.Objects), withoutSchemaHashes(newB.Objects))
-	return changes, summary, false
+	changes, summary = Diff(oldObjects, newObjects)
+	return changes, summary, comparable
 }
 
-// withoutSchemaHashes returns a copy of objects with SchemaHash cleared.
-func withoutSchemaHashes(objects []Object) []Object {
+// sameMajor reports whether two baselines are of one PostgreSQL major version.
+func sameMajor(a, b *Baseline) bool {
+	return a.PostgresVersion/10000 == b.PostgresVersion/10000
+}
+
+// UncomparedDefinitions counts the materialized views in both baselines whose
+// queries DiffBaselines does not compare, because the baselines are of
+// different PostgreSQL major versions.
+func UncomparedDefinitions(oldB, newB *Baseline) int {
+	if sameMajor(oldB, newB) || !SchemaHashesComparable(oldB, newB) {
+		return 0
+	}
+	old := make(map[string]bool)
+	for _, o := range oldB.Objects {
+		if o.DefinitionHash != "" {
+			old[o.Key()] = true
+		}
+	}
+	n := 0
+	for _, o := range newB.Objects {
+		if o.DefinitionHash != "" && old[o.Key()] {
+			n++
+		}
+	}
+	return n
+}
+
+// withoutHashes returns a copy of objects with DefinitionHash and, if asked,
+// SchemaHash cleared.
+func withoutHashes(objects []Object, schema bool) []Object {
 	out := make([]Object, len(objects))
 	copy(out, objects)
 	for i := range out {
-		out[i].SchemaHash = ""
+		out[i].DefinitionHash = ""
+		if schema {
+			out[i].SchemaHash = ""
+		}
 	}
 	return out
 }

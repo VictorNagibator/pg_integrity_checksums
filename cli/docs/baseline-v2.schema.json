@@ -230,6 +230,11 @@
           "type": "string",
           "pattern": "^sha256:[0-9a-f]{64}$"
         },
+        "definition_hash": {
+          "description": "SHA-256 of a materialized view's query; comparable within one PostgreSQL major version.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
         "stats": {
           "$ref": "#/$defs/table_stats"
         },

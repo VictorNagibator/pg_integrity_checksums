@@ -488,6 +488,46 @@ func TestIntegrationSchemaHashPortable(t *testing.T) {
 	}
 }
 
+// TestIntegrationMatviewDefinition checks that another query of a
+// materialized view is a schema change, but not between PostgreSQL major
+// versions, which print the same query differently.
+func TestIntegrationMatviewDefinition(t *testing.T) {
+	db, schema := setupCLITestSchema(t)
+	ctx := context.Background()
+	mv := schema + ".mv"
+	if _, err := db.ExecContext(ctx, "CREATE MATERIALIZED VIEW "+mv+" AS SELECT 1 AS id"); err != nil {
+		t.Fatal(err)
+	}
+	dsn := os.Getenv("PGICS_TEST_DSN")
+	path := filepath.Join(t.TempDir(), "baseline.json")
+	capturePath(t, schema, path)
+	if code, out, errOut := runCLI("verify", "--db", dsn, "--baseline", path, "--quiet"); code != 0 || errOut != "" {
+		t.Fatalf("verify unchanged: code=%d out=%s err=%s", code, out, errOut)
+	}
+
+	for _, q := range []string{"DROP MATERIALIZED VIEW " + mv, "CREATE MATERIALIZED VIEW " + mv + " AS SELECT 2 - 1 AS id"} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, errOut := runCLI("verify", "--db", dsn, "--baseline", path, "--quiet")
+	if code != 1 || !strings.Contains(out, "schema_changed") {
+		t.Fatalf("verify another query: code=%d out=%s err=%s", code, out, errOut)
+	}
+
+	b := loadBaselineForTest(t, path)
+	if b.PostgresVersion += 10000; b.PostgresVersion >= 200000 {
+		b.PostgresVersion -= 20000
+	}
+	if err := baseline.Save(path, b, nil); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runCLI("verify", "--db", dsn, "--baseline", path, "--quiet", "--allow-version-mismatch")
+	if code != 0 || !strings.Contains(errOut, "queries of 1 materialized view(s) are not compared") {
+		t.Fatalf("verify another major: code=%d out=%s err=%s", code, out, errOut)
+	}
+}
+
 // TestIntegrationOldSchemaHashVersion checks that a baseline whose schema
 // hashes were computed by an older CLI is verified without false schema
 // changes, with a warning.

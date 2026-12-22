@@ -41,7 +41,11 @@ Unreleased
     - Fix: with strict = off, a relation that cannot be locked (lock_timeout,
       a deadlock) is skipped with a warning or reported as an error row,
       like any other relation that fails.  It aborted the whole database
-      scan.  On PostgreSQL 12-16 this does not apply to a parallel scan.
+      scan.  On PostgreSQL 12-16 this applies to a parallel scan only for
+      relations that are locked when the scan starts.
+    - Messages about a relation that a database scan skips or fails on name
+      it with its schema: skipping relation "public.orders" while computing
+      database checksum.  The warning only had its OID.
     - Fix (changes values): -0 inside a geometric value (point, lseg, box,
       line, path, polygon, circle) is hashed as 0 in logical checksums, as in
       a float column, and so is every NaN as one value.  The two are equal,

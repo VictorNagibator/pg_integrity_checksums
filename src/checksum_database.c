@@ -373,14 +373,18 @@ collect_database_items(const DatabaseScanOptions *opts, Snapshot snapshot,
  * the work, so 0 (unknown) is a valid answer: for a sequence, a relation that
  * is locked, dropped or cannot be read.  The scan itself then waits for the
  * lock or reports the problem, naming the relation.
+ *
+ * Sets *locked when the lock is not available now.
  */
 static BlockNumber
-relation_scan_blocks(const ChecksumRelationItem *item, bool physical)
+relation_scan_blocks(const ChecksumRelationItem *item, bool physical,
+                     bool *locked)
 {
     MemoryContext oldcontext = CurrentMemoryContext;
     ResourceOwner oldowner = CurrentResourceOwner;
     volatile BlockNumber nblocks = 0;
 
+    *locked = false;
     if (item->relkind == RELKIND_SEQUENCE)
         return 0;
 
@@ -394,8 +398,13 @@ relation_scan_blocks(const ChecksumRelationItem *item, bool physical)
         if (!physical && item->relkind == RELKIND_INDEX)
             relid = IndexGetRelation(relid, true);
 
-        if (OidIsValid(relid) &&
-            ConditionalLockRelationOid(relid, AccessShareLock))
+        if (!OidIsValid(relid))
+        {
+            /* Dropped: the scan reports it. */
+        }
+        else if (!ConditionalLockRelationOid(relid, AccessShareLock))
+            *locked = true;
+        else
         {
             if (SearchSysCacheExists1(RELOID, ObjectIdGetDatum(relid)))
             {
@@ -462,13 +471,16 @@ relation_size_cmp(const void *a, const void *b)
 /*
  * take_leader_items - relations that a parallel scan leaves to the leader
  *
- * Moves two kinds of relations from items to leader_items and returns their
+ * Moves three kinds of relations from items to leader_items and returns their
  * number; *nitems becomes the number of those left.  The leader computes
  * them outside parallel mode, one after the other.
  *
  *  - Indexes whose expressions or predicate call functions that are not
  *    PARALLEL SAFE.  They cannot be evaluated in parallel mode, by the
  *    workers or by the leader.
+ *  - Relations that are locked now.  A lock that times out in parallel mode
+ *    ends the whole scan before PostgreSQL 17, also with strict = off; see
+ *    lock_scan_relations().
  *  - Relations so large that the participant that got one would still be
  *    busy with it when the others have run out of work: more than half of an
  *    even share.  Outside parallel mode the scan of such a relation starts
@@ -495,6 +507,8 @@ take_leader_items(ChecksumRelationItem *items, uint32 *nitems, int workers,
 
     for (i = 0; i < *nitems; i++)
     {
+        BlockNumber blocks;
+
         CHECK_FOR_INTERRUPTS();
 
         if (!physical && items[i].relkind == RELKIND_INDEX &&
@@ -504,9 +518,13 @@ take_leader_items(ChecksumRelationItem *items, uint32 *nitems, int workers,
             continue;
         }
 
+        blocks = relation_scan_blocks(&items[i], physical, &leader[i]);
+        if (leader[i])
+            continue;
+
         sizes[nsizes].item = i;
-        sizes[nsizes].blocks = relation_scan_blocks(&items[i], physical);
-        left += sizes[nsizes].blocks;
+        sizes[nsizes].blocks = blocks;
+        left += blocks;
         nsizes++;
     }
 

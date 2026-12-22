@@ -176,7 +176,7 @@ An error looks like this:
 
 ```sql
 SELECT pg_database_logical_checksum(false, true);
--- ERROR: relation "orders_old_idx" cannot be checksummed
+-- ERROR: relation "public.orders_old_idx" cannot be checksummed
 -- DETAIL: The index is invalid and has no content to checksum.
 -- HINT: Set pg_integrity_checksums.strict = false to skip relations without
 --       a usable checksum.
@@ -186,7 +186,7 @@ or, for a failure while reading the relation:
 
 ```
 ERROR:  invalid page in block 0 of relation base/5/16414
-CONTEXT:  while computing the database checksum of relation "orders" (OID 16414)
+CONTEXT:  while computing the database checksum of relation "public.orders" (OID 16414)
 ```
 
 Tables without a primary key are supported, and logical index checksums work
@@ -198,7 +198,7 @@ For ad-hoc use you can allow skipping, per session or persistently:
 ```sql
 SET pg_integrity_checksums.strict = off;
 SELECT pg_database_logical_checksum(false, true);
--- WARNING: skipping relation 16438 while computing database checksum
+-- WARNING: skipping relation "public.orders" while computing database checksum
 -- WARNING: database checksum skipped 1 relation(s)
 -- HINT: Set pg_integrity_checksums.strict = on to fail with the reason ...
 

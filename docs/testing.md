@@ -257,6 +257,7 @@ of the pinned release or of the build scripts makes a new one.
 | Scorecard | `main`, weekly | OpenSSF Scorecard supply-chain checks, results in code scanning |
 | CLI | PRs, `main`, weekly | Go unit tests, `-race`, `go vet`, build, Codecov upload; `gofmt`, `staticcheck` and `govulncheck` |
 | CLI Integration | PRs, `main`, nightly | CLI against a real server for each PostgreSQL version, plus the composite action |
+| Rerun without runner | After a nightly run | Runs the jobs that GitHub had no runner for again, once |
 | CLI Docker | PRs, `main` | Builds and smoke-tests the CLI image |
 | Docker images | PRs (smoke test), `v*` tags | PostgreSQL 12–19 images with the extension, pushed to GHCR on a tag |
 | Release | `v*` tags | Extension release: GitHub Release and PGXN upload |

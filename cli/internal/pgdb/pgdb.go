@@ -475,7 +475,7 @@ func checksumCandidates(ctx context.Context, tx *sql.Tx, extSchema string, candi
 			Stats:          statsByKey[key],
 		}
 		if opts.ChangedOnly {
-			if reused, ok := reusableObject(c, obj, opts.Prior, schemaHashes, statsByKey); ok {
+			if reused, ok := reusableObject(c, obj, opts.Prior, schemaHashes, definitionHashes, statsByKey); ok {
 				if opts.Reused != nil {
 					*opts.Reused++
 				}
@@ -950,7 +950,7 @@ func statsEqual(prior, current *baseline.TableStats) bool {
 // previous baseline. It requires an unchanged schema, unchanged table counters
 // and, for an index, an unchanged owning table. This is a performance hint;
 // any uncertainty falls back to a real checksum.
-func reusableObject(c Candidate, current baseline.Object, prior map[string]baseline.Object, hashes map[string]string, statsByKey map[string]*baseline.TableStats) (baseline.Object, bool) {
+func reusableObject(c Candidate, current baseline.Object, prior map[string]baseline.Object, schemaHashes, definitionHashes map[string]string, statsByKey map[string]*baseline.TableStats) (baseline.Object, bool) {
 	if prior == nil {
 		return baseline.Object{}, false
 	}
@@ -970,7 +970,8 @@ func reusableObject(c Candidate, current baseline.Object, prior map[string]basel
 	case baseline.ObjectIndex:
 		tableKey := baseline.ObjectKey(baseline.ObjectTable, c.TableSchema, c.TableName)
 		pt, ok := prior[tableKey]
-		if !ok || pt.SchemaHash == "" || pt.SchemaHash != hashes[tableKey] {
+		if !ok || pt.SchemaHash == "" || pt.SchemaHash != schemaHashes[tableKey] ||
+			pt.DefinitionHash != definitionHashes[tableKey] {
 			return baseline.Object{}, false
 		}
 		if !statsEqual(pt.Stats, statsByKey[tableKey]) {

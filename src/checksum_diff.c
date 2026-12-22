@@ -712,23 +712,13 @@ diff_leaf_end(DiffScanState *state)
 /*
  * diff_bucket_workers - number of parallel workers for a bucket scan of one
  * heap relation, 0 to scan it in the calling backend
+ *
+ * pg_integrity_checksums_parallel_scan_diff() starts fewer for a small one.
  */
 static int
 diff_bucket_workers(Relation rel, BlockNumber nblocks)
 {
-    int         workers = pg_integrity_checksums_worker_count_for(rel);
-    uint32      chunks;
-
-    if (workers <= 0 || nblocks == 0)
-        return 0;
-
-    /* Do not start more workers than there are chunks of blocks. */
-    chunks = nblocks / PG_INTEGRITY_CHECKSUMS_BLOCK_CHUNK +
-        (nblocks % PG_INTEGRITY_CHECKSUMS_BLOCK_CHUNK != 0);
-    if ((uint32) workers > chunks)
-        workers = (int) chunks;
-
-    return workers;
+    return nblocks == 0 ? 0 : pg_integrity_checksums_worker_count_for(rel);
 }
 
 /*

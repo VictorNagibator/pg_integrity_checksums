@@ -26,6 +26,9 @@ typedef struct ChecksumBlockSource
     ChecksumParallelState *pstate;  /* claim more ranges here, or NULL */
 } ChecksumBlockSource;
 
+/* Blocks of the TOAST relation of a table, 0 when it has none. */
+extern BlockNumber pg_integrity_checksums_toast_blocks(Relation rel);
+
 extern void checksum_block_source_range(ChecksumBlockSource *src,
                                         BlockNumber start, BlockNumber end);
 extern void checksum_block_source_shared(ChecksumBlockSource *src,
@@ -37,15 +40,17 @@ extern void checksum_block_source_shared(ChecksumBlockSource *src,
  * checksum_block_reader_next() returns the next block pinned (not locked),
  * or InvalidBuffer when the source is exhausted.  On PostgreSQL 17 and later
  * the blocks come from a read stream, which issues the reads ahead of time
- * (and asynchronously from PostgreSQL 18); on older versions each block is
- * read with ReadBufferExtended() when it is needed.
+ * (and asynchronously from PostgreSQL 18); on older versions, and when a
+ * parallel scan claims only a few blocks at a time, each block is read with
+ * ReadBufferExtended() when it is needed.
  */
 typedef struct ChecksumBlockReader
 {
     Relation    rel;
     ChecksumBlockSource *src;
     BufferAccessStrategy bstrategy;
-    struct ReadStream *stream;  /* NULL before PostgreSQL 17 */
+    struct ReadStream *stream;  /* NULL before PostgreSQL 17 and for small
+                                 * claims of a parallel scan */
     uint64      nread;          /* blocks returned so far */
     bool        progress_started;   /* this reader started the progress
                                      * command */

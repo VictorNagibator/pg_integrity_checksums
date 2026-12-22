@@ -369,20 +369,21 @@ collect_database_items(const DatabaseScanOptions *opts, Snapshot snapshot,
 /*
  * relation_scan_blocks - blocks read to checksum one relation of the scan
  *
- * A logical index checksum reads the index's table.  Only used to balance
- * the work, so 0 (unknown) is a valid answer: for a sequence, a relation that
- * is locked, dropped or cannot be read.  The scan itself then waits for the
- * lock or reports the problem, naming the relation.
+ * A logical index checksum reads the index's table, and a logical table
+ * checksum its TOAST values too.  Only used to balance the work, so 0
+ * (unknown) is a valid answer: for a sequence, a relation that is locked,
+ * dropped or cannot be read.  The scan itself then waits for the lock or
+ * reports the problem, naming the relation.
  *
  * Sets *locked when the lock is not available now.
  */
-static BlockNumber
+static uint64
 relation_scan_blocks(const ChecksumRelationItem *item, bool physical,
                      bool *locked)
 {
     MemoryContext oldcontext = CurrentMemoryContext;
     ResourceOwner oldowner = CurrentResourceOwner;
-    volatile BlockNumber nblocks = 0;
+    volatile uint64 nblocks = 0;
 
     *locked = false;
     if (item->relkind == RELKIND_SEQUENCE)
@@ -411,6 +412,8 @@ relation_scan_blocks(const ChecksumRelationItem *item, bool physical,
                 Relation    rel = relation_open(relid, NoLock);
 
                 nblocks = RelationGetNumberOfBlocks(rel);
+                if (!physical && item->relkind != RELKIND_INDEX)
+                    nblocks += pg_integrity_checksums_toast_blocks(rel);
                 relation_close(rel, NoLock);
             }
             UnlockRelationOid(relid, AccessShareLock);
@@ -453,7 +456,7 @@ relation_scan_blocks(const ChecksumRelationItem *item, bool physical,
 typedef struct RelationSize
 {
     uint32      item;
-    BlockNumber blocks;
+    uint64      blocks;
 } RelationSize;
 
 /* Largest first */
@@ -507,7 +510,7 @@ take_leader_items(ChecksumRelationItem *items, uint32 *nitems, int workers,
 
     for (i = 0; i < *nitems; i++)
     {
-        BlockNumber blocks;
+        uint64      blocks;
 
         CHECK_FOR_INTERRUPTS();
 
@@ -535,7 +538,7 @@ take_leader_items(ChecksumRelationItem *items, uint32 *nitems, int workers,
     for (i = 0; i < nsizes; i++)
     {
         if (sizes[i].blocks < DATABASE_SPLIT_MIN_BLOCKS ||
-            (uint64) sizes[i].blocks * 2 * (uint64) (workers + 1) <= left)
+            sizes[i].blocks * 2 * (uint64) (workers + 1) <= left)
             break;
         leader[sizes[i].item] = true;
         left -= sizes[i].blocks;

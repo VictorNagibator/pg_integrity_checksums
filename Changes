@@ -18,6 +18,10 @@ Unreleased
       table or index between its workers.  It gave every relation to one
       worker, so a database that is mostly one large table gained little.
       Checksum values do not change.
+    - Performance: parallel logical checksums divide a table by its TOAST
+      values too.  A table with few heap blocks and large values was read by
+      one process, whatever the number of workers.  Checksum values do not
+      change.
     - Fix: a logical checksum of a damaged tuple could crash the server.  A
       wrong value length, column count or flag in a tuple sent it out of the
       page; it is now an error ("corrupt tuple data in relation ...") that

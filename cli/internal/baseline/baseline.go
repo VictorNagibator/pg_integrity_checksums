@@ -293,6 +293,11 @@ func ComputeID(b *Baseline) string {
 	if err != nil {
 		return ""
 	}
+	return SHA256Hex(data)
+}
+
+// SHA256Hex returns a SHA-256 as baselines write it: "sha256:" and hex digits.
+func SHA256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
@@ -575,7 +580,7 @@ func SchemaHashesComparable(a, b *Baseline) bool {
 func DiffBaselines(oldB, newB *Baseline) (changes []Change, summary Summary, comparable bool) {
 	comparable = SchemaHashesComparable(oldB, newB)
 	oldObjects, newObjects := oldB.Objects, newB.Objects
-	if !comparable || !sameMajor(oldB, newB) {
+	if !comparable || !SameMajor(oldB, newB) {
 		oldObjects = withoutHashes(oldObjects, !comparable)
 		newObjects = withoutHashes(newObjects, !comparable)
 	}
@@ -583,8 +588,8 @@ func DiffBaselines(oldB, newB *Baseline) (changes []Change, summary Summary, com
 	return changes, summary, comparable
 }
 
-// sameMajor reports whether two baselines are of one PostgreSQL major version.
-func sameMajor(a, b *Baseline) bool {
+// SameMajor reports whether two baselines are of one PostgreSQL major version.
+func SameMajor(a, b *Baseline) bool {
 	return a.PostgresVersion/10000 == b.PostgresVersion/10000
 }
 
@@ -592,7 +597,7 @@ func sameMajor(a, b *Baseline) bool {
 // queries DiffBaselines does not compare, because the baselines are of
 // different PostgreSQL major versions.
 func UncomparedDefinitions(oldB, newB *Baseline) int {
-	if sameMajor(oldB, newB) || !SchemaHashesComparable(oldB, newB) {
+	if SameMajor(oldB, newB) || !SchemaHashesComparable(oldB, newB) {
 		return 0
 	}
 	old := make(map[string]bool)

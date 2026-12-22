@@ -4,9 +4,7 @@ package pgdb
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -255,7 +253,7 @@ func Snapshot(ctx context.Context, db *sql.DB, opts Options) (*baseline.Baseline
 		}
 	}
 
-	schemaHashes, definitionHashes, statsByKey, err := candidateSchemas(ctx, tx, candidates, statsByOID)
+	hashes, statsByKey, err := candidateSchemas(ctx, tx, candidates, statsByOID)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +264,7 @@ func Snapshot(ctx context.Context, db *sql.DB, opts Options) (*baseline.Baseline
 		return nil, err
 	}
 
-	objects, err := checksumCandidates(ctx, tx, extSchema, candidates, schemaHashes, definitionHashes, statsByKey, opts)
+	objects, err := checksumCandidates(ctx, tx, extSchema, candidates, hashes, statsByKey, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -417,31 +415,35 @@ func disableChangedOnStandby(ctx context.Context, tx *sql.Tx, opts *Options) err
 	return nil
 }
 
-// candidateSchemas computes the schema hash of every candidate and the
-// definition hash of every materialized view, and picks the statistics of
-// every table, keyed by candidateKey.
+// objectHashes are the SchemaHash and DefinitionHash of a baseline.Object.
+type objectHashes struct {
+	schema, definition string
+}
+
+func hashesOf(o baseline.Object) objectHashes {
+	return objectHashes{o.SchemaHash, o.DefinitionHash}
+}
+
+// candidateSchemas computes the hashes of every candidate and picks the
+// statistics of every table, keyed by candidateKey.
 //
 // Both are needed for every candidate before any checksum, because an index
 // can be reused only if its table is unchanged and index candidates are
 // sorted before tables.
-func candidateSchemas(ctx context.Context, tx *sql.Tx, candidates []Candidate, statsByOID map[int64]*baseline.TableStats) (map[string]string, map[string]string, map[string]*baseline.TableStats, error) {
-	schemaHashes := make(map[string]string, len(candidates))
-	definitionHashes := make(map[string]string)
+func candidateSchemas(ctx context.Context, tx *sql.Tx, candidates []Candidate, statsByOID map[int64]*baseline.TableStats) (map[string]objectHashes, map[string]*baseline.TableStats, error) {
+	hashes := make(map[string]objectHashes, len(candidates))
 	statsByKey := make(map[string]*baseline.TableStats)
 	restoreSettings, err := pinSchemaHashSettings(ctx, tx)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	for _, c := range candidates {
 		key := candidateKey(c)
-		h, definition, err := schemaHash(ctx, tx, c)
+		h, err := schemaHash(ctx, tx, c)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("%s %s.%s schema: %w", c.Kind, c.Schema, c.Name, err)
+			return nil, nil, fmt.Errorf("%s %s.%s schema: %w", c.Kind, c.Schema, c.Name, err)
 		}
-		schemaHashes[key] = h
-		if definition != "" {
-			definitionHashes[key] = definition
-		}
+		hashes[key] = h
 		if c.Kind == baseline.ObjectTable {
 			// nil (no statistics, or a table created after they were read)
 			// disables --changed-since for this table.
@@ -449,15 +451,15 @@ func candidateSchemas(ctx context.Context, tx *sql.Tx, candidates []Candidate, s
 		}
 	}
 	if err := restoreSettings(); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
-	return schemaHashes, definitionHashes, statsByKey, nil
+	return hashes, statsByKey, nil
 }
 
 // checksumCandidates checksums every candidate, or reuses its checksum from
 // opts.Prior when opts.ChangedOnly allows it, and returns the baseline
 // objects in candidate order.
-func checksumCandidates(ctx context.Context, tx *sql.Tx, extSchema string, candidates []Candidate, schemaHashes, definitionHashes map[string]string, statsByKey map[string]*baseline.TableStats, opts Options) ([]baseline.Object, error) {
+func checksumCandidates(ctx context.Context, tx *sql.Tx, extSchema string, candidates []Candidate, hashes map[string]objectHashes, statsByKey map[string]*baseline.TableStats, opts Options) ([]baseline.Object, error) {
 	objects := make([]baseline.Object, 0, len(candidates))
 	for _, c := range candidates {
 		key := candidateKey(c)
@@ -470,12 +472,12 @@ func checksumCandidates(ctx context.Context, tx *sql.Tx, extSchema string, candi
 			Name:           c.Name,
 			TableSchema:    c.TableSchema,
 			TableName:      c.TableName,
-			SchemaHash:     schemaHashes[key],
-			DefinitionHash: definitionHashes[key],
+			SchemaHash:     hashes[key].schema,
+			DefinitionHash: hashes[key].definition,
 			Stats:          statsByKey[key],
 		}
 		if opts.ChangedOnly {
-			if reused, ok := reusableObject(c, obj, opts.Prior, schemaHashes, definitionHashes, statsByKey); ok {
+			if reused, ok := reusableObject(c, obj, opts.Prior, hashes, statsByKey); ok {
 				if opts.Reused != nil {
 					*opts.Reused++
 				}
@@ -950,7 +952,7 @@ func statsEqual(prior, current *baseline.TableStats) bool {
 // previous baseline. It requires an unchanged schema, unchanged table counters
 // and, for an index, an unchanged owning table. This is a performance hint;
 // any uncertainty falls back to a real checksum.
-func reusableObject(c Candidate, current baseline.Object, prior map[string]baseline.Object, schemaHashes, definitionHashes map[string]string, statsByKey map[string]*baseline.TableStats) (baseline.Object, bool) {
+func reusableObject(c Candidate, current baseline.Object, prior map[string]baseline.Object, hashes map[string]objectHashes, statsByKey map[string]*baseline.TableStats) (baseline.Object, bool) {
 	if prior == nil {
 		return baseline.Object{}, false
 	}
@@ -958,7 +960,7 @@ func reusableObject(c Candidate, current baseline.Object, prior map[string]basel
 	if !ok || p.Status != baseline.StatusOK || p.Checksum == "" || p.SchemaHash == "" {
 		return baseline.Object{}, false
 	}
-	if p.SchemaHash != current.SchemaHash || p.DefinitionHash != current.DefinitionHash {
+	if hashesOf(p) != hashesOf(current) {
 		return baseline.Object{}, false
 	}
 
@@ -970,8 +972,7 @@ func reusableObject(c Candidate, current baseline.Object, prior map[string]basel
 	case baseline.ObjectIndex:
 		tableKey := baseline.ObjectKey(baseline.ObjectTable, c.TableSchema, c.TableName)
 		pt, ok := prior[tableKey]
-		if !ok || pt.SchemaHash == "" || pt.SchemaHash != schemaHashes[tableKey] ||
-			pt.DefinitionHash != definitionHashes[tableKey] {
+		if !ok || pt.SchemaHash == "" || hashesOf(pt) != hashes[tableKey] {
 			return baseline.Object{}, false
 		}
 		if !statsEqual(pt.Stats, statsByKey[tableKey]) {
@@ -1000,8 +1001,8 @@ func reusableObject(c Candidate, current baseline.Object, prior map[string]basel
 // columns, because attnum (which counts dropped columns) changes after a
 // dump/restore; see baseline.SchemaHashVersion.
 //
-// For a materialized view it also returns baseline.Object.DefinitionHash.
-func schemaHash(ctx context.Context, tx *sql.Tx, c Candidate) (hash, definitionHash string, err error) {
+// The definition hash is that of the query of a materialized view, else empty.
+func schemaHash(ctx context.Context, tx *sql.Tx, c Candidate) (objectHashes, error) {
 	var spec string
 	var definition sql.NullString
 	switch c.Kind {
@@ -1023,7 +1024,7 @@ func schemaHash(ctx context.Context, tx *sql.Tx, c Candidate) (hash, definitionH
 			", CASE WHEN c.relkind = 'm' THEN pg_get_viewdef(c.oid, true) END" +
 			" FROM pg_class c WHERE c.oid = $1"
 		if err := tx.QueryRowContext(ctx, query, c.OID).Scan(&spec, &definition); err != nil {
-			return "", "", err
+			return objectHashes{}, err
 		}
 	case baseline.ObjectIndex:
 		query := "SELECT pg_get_indexdef(c.oid) || '|' || am.amname || '|' || " +
@@ -1031,7 +1032,7 @@ func schemaHash(ctx context.Context, tx *sql.Tx, c Candidate) (hash, definitionH
 			"FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid " +
 			"JOIN pg_am am ON am.oid = c.relam WHERE c.oid = $1"
 		if err := tx.QueryRowContext(ctx, query, c.OID).Scan(&spec); err != nil {
-			return "", "", err
+			return objectHashes{}, err
 		}
 	case baseline.ObjectSequence:
 		// The parameters pg_dump restores with CREATE SEQUENCE; the owning
@@ -1042,20 +1043,16 @@ func schemaHash(ctx context.Context, tx *sql.Tx, c Candidate) (hash, definitionH
 			"s.seqcache::text || '|' || s.seqcycle::text " +
 			"FROM pg_class c JOIN pg_sequence s ON s.seqrelid = c.oid WHERE c.oid = $1"
 		if err := tx.QueryRowContext(ctx, query, c.OID).Scan(&spec); err != nil {
-			return "", "", err
+			return objectHashes{}, err
 		}
 	default:
-		return "", "", fmt.Errorf("unknown object kind %q", c.Kind)
+		return objectHashes{}, fmt.Errorf("unknown object kind %q", c.Kind)
 	}
+	hashes := objectHashes{schema: baseline.SHA256Hex([]byte(spec))}
 	if definition.Valid {
-		definitionHash = sha256Hex(definition.String)
+		hashes.definition = baseline.SHA256Hex([]byte(definition.String))
 	}
-	return sha256Hex(spec), definitionHash, nil
-}
-
-func sha256Hex(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return "sha256:" + hex.EncodeToString(sum[:])
+	return hashes, nil
 }
 
 // extensionSchema returns the schema the extension is installed in.

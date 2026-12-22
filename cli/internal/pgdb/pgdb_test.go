@@ -104,32 +104,31 @@ func TestReusableObject(t *testing.T) {
 	prior := map[string]baseline.Object{
 		tableKey: {Kind: baseline.ObjectTable, Schema: "app", Name: "t", Status: baseline.StatusOK, Checksum: "7", SchemaHash: hash, Stats: stats},
 	}
-	hashes := map[string]string{tableKey: hash}
-	definitions := map[string]string{}
+	hashes := map[string]objectHashes{tableKey: {schema: hash}}
 	statsByKey := map[string]*baseline.TableStats{tableKey: {Relfilenode: 10, Inserted: 1}}
 	current := baseline.Object{Kind: baseline.ObjectTable, Schema: "app", Name: "t", SchemaHash: hash, Stats: statsByKey[tableKey]}
-	reused, ok := reusableObject(table, current, prior, hashes, definitions, statsByKey)
+	reused, ok := reusableObject(table, current, prior, hashes, statsByKey)
 	if !ok || reused.Checksum != "7" {
 		t.Fatalf("table should be reusable: %#v %v", reused, ok)
 	}
 
 	current.SchemaHash = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	if _, ok := reusableObject(table, current, prior, hashes, definitions, statsByKey); ok {
+	if _, ok := reusableObject(table, current, prior, hashes, statsByKey); ok {
 		t.Fatal("schema change must prevent reuse")
 	}
 
 	idx := Candidate{Kind: baseline.ObjectIndex, Schema: "app", Name: "t_pkey", TableSchema: "app", TableName: "t"}
 	idxKey := candidateKey(idx)
 	prior[idxKey] = baseline.Object{Kind: baseline.ObjectIndex, Schema: "app", Name: "t_pkey", TableSchema: "app", TableName: "t", Status: baseline.StatusOK, Checksum: "8", SchemaHash: hash}
-	hashes[idxKey] = hash
+	hashes[idxKey] = objectHashes{schema: hash}
 	idxCurrent := baseline.Object{Kind: baseline.ObjectIndex, Schema: "app", Name: "t_pkey", TableSchema: "app", TableName: "t", SchemaHash: hash}
-	if reused, ok := reusableObject(idx, idxCurrent, prior, hashes, definitions, statsByKey); !ok || reused.Checksum != "8" {
+	if reused, ok := reusableObject(idx, idxCurrent, prior, hashes, statsByKey); !ok || reused.Checksum != "8" {
 		t.Fatalf("index should be reusable: %#v %v", reused, ok)
 	}
 
 	// The query of a materialized view is only in the hash of the view.
-	definitions[tableKey] = hash
-	if _, ok := reusableObject(idx, idxCurrent, prior, hashes, definitions, statsByKey); ok {
+	hashes[tableKey] = objectHashes{schema: hash, definition: hash}
+	if _, ok := reusableObject(idx, idxCurrent, prior, hashes, statsByKey); ok {
 		t.Fatal("a changed view query must prevent reuse of its index")
 	}
 }

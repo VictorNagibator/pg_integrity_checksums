@@ -143,7 +143,7 @@ func checkCompatibility(oldB, curB *baseline.Baseline, allowVersion bool) error 
 	if oldB.Hash != curB.Hash {
 		return fmt.Errorf("baseline hash %q, current hash %q", oldB.Hash, curB.Hash)
 	}
-	if !allowVersion && oldB.PostgresVersion/10000 != curB.PostgresVersion/10000 {
+	if !allowVersion && !baseline.SameMajor(oldB, curB) {
 		return fmt.Errorf("baseline PostgreSQL %d, current PostgreSQL %d",
 			oldB.PostgresVersion, curB.PostgresVersion)
 	}

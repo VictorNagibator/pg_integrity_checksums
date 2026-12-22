@@ -23,7 +23,7 @@ has binaries for Linux (amd64, arm64), macOS (amd64, arm64), FreeBSD (amd64)
 and Windows (amd64):
 
 ~~~bash
-VERSION=cli-v0.8.1
+VERSION=cli-v0.9.0
 ASSET=pg_integrity_checksums-$VERSION-linux-amd64
 BASE=https://github.com/VictorNagibator/pg_integrity_checksums/releases/download/$VERSION
 
@@ -49,8 +49,8 @@ docker run --rm -e DATABASE_URL -v "$PWD:/work" -w /work \
   verify --baseline baseline.json
 ~~~
 
-Tags: `latest`, the release tag (for example `cli-v0.8.1`) and the plain
-version (`0.8.1`).  The image runs as an unprivileged
+Tags: `latest`, the release tag (for example `cli-v0.9.0`) and the plain
+version (`0.9.0`).  The image runs as an unprivileged
 user, so the mounted directory must be writable by it if the command writes a
 baseline or a report.
 
@@ -59,7 +59,7 @@ baseline or a report.
 With Go 1.25 or newer:
 
 ~~~bash
-go install github.com/VictorNagibator/pg_integrity_checksums/cli/cmd/pg_integrity_checksums@cli-v0.8.1
+go install github.com/VictorNagibator/pg_integrity_checksums/cli/cmd/pg_integrity_checksums@cli-v0.9.0
 ~~~
 
 The binary works the same, but `version` reports a `-dev` suffix because
@@ -101,7 +101,7 @@ flag.
 
 ## Status
 
-The CLI is currently **0.8.1**.  It is versioned separately from the
+The CLI is currently **0.9.0**.  It is versioned separately from the
 extension.  It writes **v1** (FNV-1a 32-bit) by default and **v2** with
 `capture --hash fnv64`, `crc32c` or `xxh3`.
 
@@ -550,7 +550,7 @@ databases.  The job needs a reachable database with the extension (for example
 a service container):
 
 ```yaml
-- uses: VictorNagibator/pg_integrity_checksums/cli@cli-v0.8.1
+- uses: VictorNagibator/pg_integrity_checksums/cli@cli-v0.9.0
   with:
     baseline: baselines/prod.json
     dsn: ${{ secrets.DATABASE_URL }}
@@ -562,7 +562,7 @@ a service container):
 Two databases, for example a primary and its logical replica:
 
 ```yaml
-- uses: VictorNagibator/pg_integrity_checksums/cli@main
+- uses: VictorNagibator/pg_integrity_checksums/cli@cli-v0.9.0
   with:
     command: compare
     source: ${{ secrets.PRIMARY_URL }}
@@ -584,12 +584,12 @@ Two databases, for example a primary and its logical replica:
 | `output` | (stdout) | Write the report to this file |
 | `quiet` | `true` | Suppress progress output |
 | `args` | | More arguments of the command, one per line |
-| `version` | see below | CLI release to use, such as `0.8.1`, or `source` |
+| `version` | see below | CLI release to use, such as `0.9.0`, or `source` |
 
 The step fails with the CLI's [exit code](#exit-codes).
 
-The inputs `command`, `source`, `target`, `args` and `version` are in releases
-after 0.8.1.  Pinned to such a release tag, the action downloads the binary of
+The inputs `command`, `source`, `target`, `args` and `version` are in 0.9.0 and
+later.  Pinned to such a release tag, the action downloads the binary of
 that release and checks its Sigstore signature and checksum.  Otherwise
 (another ref, a fork, a runner without a release binary) it builds the CLI from
 its own source, which takes longer and needs access to the Go module proxy.
@@ -645,7 +645,7 @@ jobs:
             < backup/app.dump
 
       - name: Verify against the baseline
-        uses: VictorNagibator/pg_integrity_checksums/cli@cli-v0.8.1
+        uses: VictorNagibator/pg_integrity_checksums/cli@cli-v0.9.0
         with:
           baseline: backup/app.baseline.json
           dsn: postgresql://postgres:postgres@localhost:5432/app

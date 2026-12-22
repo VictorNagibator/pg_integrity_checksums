@@ -256,11 +256,9 @@ static char *
 relation_label(Oid relid)
 {
     char       *relname = get_rel_name(relid);
-    char       *nspname = NULL;
+    char       *nspname = get_namespace_name(get_rel_namespace(relid));
 
-    if (relname != NULL)
-        nspname = get_namespace_name(get_rel_namespace(relid));
-    if (nspname == NULL)
+    if (relname == NULL || nspname == NULL)
         return psprintf("with OID %u", relid);
 
     return psprintf("\"%s.%s\"", nspname, relname);

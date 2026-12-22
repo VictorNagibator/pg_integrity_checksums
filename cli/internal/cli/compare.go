@@ -222,6 +222,10 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	if *recheck > 0 {
 		recheckErr = run.recheck(ctx, *recheck, scope, &report)
 	}
+	// Interrupted: the report would list what was not read as errors.
+	if err := ctx.Err(); err != nil {
+		return commandError(stderr, err)
+	}
 	switch *formatValue {
 	case "json":
 		err = encodeJSON(out, report)

@@ -16,7 +16,10 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/baseline"
 )
@@ -104,6 +107,10 @@ type ConnectOptions struct {
 	ApplicationName string
 }
 
+// cancelTimeout is how long a canceled query may take to end on the server
+// before its connection is given up.
+const cancelTimeout = 5 * time.Second
+
 // Open creates a single-connection pool. One connection is intentional:
 // capture and verify must run in one repeatable-read transaction and must not
 // read different tables from different snapshots. If dsn is empty,
@@ -115,6 +122,12 @@ func Open(ctx context.Context, dsn string) (*sql.DB, error) {
 // OpenWithOptions is Open with a configurable connect timeout and
 // application_name. The pool is limited to one connection because the CLI
 // intentionally keeps capture/verify on a single snapshot.
+//
+// When ctx is canceled during a query, the query is canceled on the server
+// and returns only then.  By default pgx closes the connection and sends the
+// cancel request in the background: the program exits before that, and the
+// server, which notices a closed connection only when it writes to it, goes
+// on with a scan that can take hours.
 func OpenWithOptions(ctx context.Context, dsn string, opts ConnectOptions) (*sql.DB, error) {
 	if dsn == "" {
 		dsn = strings.TrimSpace(os.Getenv("DATABASE_URL"))
@@ -127,10 +140,14 @@ func OpenWithOptions(ctx context.Context, dsn string, opts ConnectOptions) (*sql
 			fmt.Fprintln(os.Stderr, w)
 		}
 	}
-	db, err := sql.Open("pgx", dsn)
+	config, err := pgx.ParseConfig(dsn)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("connect: %w", err)
 	}
+	config.BuildContextWatcherHandler = func(conn *pgconn.PgConn) ctxwatch.Handler {
+		return &pgconn.CancelRequestContextWatcherHandler{Conn: conn, DeadlineDelay: cancelTimeout}
+	}
+	db := stdlib.OpenDB(*config)
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	pingCtx, cancel := context.WithTimeout(ctx, opts.Timeout)

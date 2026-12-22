@@ -11,9 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
-
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/compare"
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/pgdb"
 )
@@ -125,13 +122,7 @@ func TestIntegrationCompareSearchPath(t *testing.T) {
 	}
 	defer db.ExecContext(ctx, "DROP SCHEMA "+schema+" CASCADE")
 
-	cfg, err := pgx.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.RuntimeParams["search_path"] = schema + ", public"
-	sourceDSN := stdlib.RegisterConnConfig(cfg)
-	defer stdlib.UnregisterConnConfig(sourceDSN)
+	sourceDSN := withRuntimeParams(t, dsn, "search_path="+schema+",public")
 
 	code, out, errOut := runCLI("compare", "--source", sourceDSN, "--target", dsn,
 		"--schema", schema, "--quiet")
@@ -162,13 +153,7 @@ func compareTestDatabases(t *testing.T) (src, tgt *sql.DB, srcDSN, tgtDSN string
 	}
 	t.Cleanup(func() { src.ExecContext(ctx, "DROP DATABASE "+dbname) })
 
-	cfg, err := pgx.ParseConfig(srcDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Database = dbname
-	tgtDSN = stdlib.RegisterConnConfig(cfg)
-	t.Cleanup(func() { stdlib.UnregisterConnConfig(tgtDSN) })
+	tgtDSN = withRuntimeParams(t, srcDSN, "dbname="+dbname)
 	tgt, err = pgdb.Open(ctx, tgtDSN)
 	if err != nil {
 		t.Fatal(err)

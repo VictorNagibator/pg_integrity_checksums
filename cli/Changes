@@ -26,6 +26,12 @@ Unreleased
       not signed, was changed or was signed with another key.  Without a
       key nothing changes, except that a signed baseline gives a warning
       and update does not replace it.
+    - Fix: Ctrl-C ends the running query on the server too.  The program
+      exited before it had sent the cancel request, and the server went on
+      with the scan, for hours on a large table.  SIGTERM (timeout, a stopped
+      container or CI job) now does the same as Ctrl-C; a second signal ends
+      the program at once.  An interrupted compare writes no report: it
+      listed the remaining tables as errors.
     - Fix: a malformed glob in a filter (--exclude-table 'app.[secret') is
       an error.  It used to match nothing, silently: an excluded table was
       captured, and an included one left out.  config validate checks the

@@ -198,6 +198,11 @@ func Run(ctx context.Context, source, target *pgdb.Side, opts Options) (Report, 
 		}
 		key, explicit := opts.Keys[s.Schema+"."+s.Name]
 		report.Tables = append(report.Tables, compareOne(ctx, source, target, s, t, key, explicit, opts.Buckets, opts.MaxRows, warn))
+		// Not an error of this table: a report of an interrupted comparison
+		// would pass for the result.
+		if err := ctx.Err(); err != nil {
+			return Report{}, err
+		}
 	}
 	for _, t := range targetTables {
 		if !sourceNames[tableName{t.Schema, t.Name}] {
@@ -365,7 +370,11 @@ func DiffTable(ctx context.Context, source, target *pgdb.Side, schema, name stri
 	}
 	var warnings []string
 	warn := func(format string, args ...any) { warnings = append(warnings, fmt.Sprintf(format, args...)) }
-	return compareOne(ctx, source, target, s, t, opts.Key, opts.ExplicitKey, opts.Buckets, opts.MaxRows, warn), warnings, nil
+	res := compareOne(ctx, source, target, s, t, opts.Key, opts.ExplicitKey, opts.Buckets, opts.MaxRows, warn)
+	if err := ctx.Err(); err != nil {
+		return Table{}, nil, err
+	}
+	return res, warnings, nil
 }
 
 // Recheck kinds, besides the tablediff kinds of a row that still differs.

@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/baseline"
@@ -27,6 +25,19 @@ type testDatabases struct {
 	src, tgt       *sql.DB
 	srcDSN, tgtDSN string
 	schema         string
+}
+
+// withRuntimeParams appends settings to a key/value or URL DSN.
+func withRuntimeParams(t *testing.T, dsn string, params ...string) string {
+	t.Helper()
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		sep := "?"
+		if strings.Contains(dsn, "?") {
+			sep = "&"
+		}
+		return dsn + sep + strings.Join(params, "&")
+	}
+	return dsn + " " + strings.Join(params, " ")
 }
 
 func newTestDatabases(t *testing.T) *testDatabases {
@@ -46,13 +57,7 @@ func newTestDatabases(t *testing.T) *testDatabases {
 		t.Skipf("cannot create a second database: %v", err)
 	}
 	t.Cleanup(func() { src.ExecContext(ctx, "DROP DATABASE "+dbname) })
-	cfg, err := pgx.ParseConfig(srcDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Database = dbname
-	tgtDSN := stdlib.RegisterConnConfig(cfg)
-	t.Cleanup(func() { stdlib.UnregisterConnConfig(tgtDSN) })
+	tgtDSN := withRuntimeParams(t, srcDSN, "dbname="+dbname)
 	tgt, err := pgdb.Open(ctx, tgtDSN)
 	if err != nil {
 		t.Fatal(err)

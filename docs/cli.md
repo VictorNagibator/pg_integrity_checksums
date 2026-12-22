@@ -734,6 +734,10 @@ An alert on the age does not fire when the file was never written; add
 | 3 | Invalid baseline: format, JSON, kind or incompatible version |
 | 4 | `update`/destructive operation refused without `--yes` |
 
+Ctrl-C or `SIGTERM` cancels the running query on the server, writes no
+baseline or report and exits with 2.  A second signal ends the program without
+waiting for the server.
+
 ## Baseline formats
 
 ### v1 — FNV-1a 32-bit

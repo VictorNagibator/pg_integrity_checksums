@@ -472,9 +472,7 @@ pg_index_logical_scan_init(Oid indexoid, Snapshot snapshot,
      */
     if (!RelationIsPopulated(scanstate->heapRel))
     {
-        relation_close(scanstate->heapRel, AccessShareLock);
-        index_close(scanstate->idxRel, AccessShareLock);
-        MemSet(scanstate, 0, sizeof(*scanstate));
+        pg_index_logical_scan_end(scanstate);
         return false;
     }
 

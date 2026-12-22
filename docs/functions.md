@@ -421,9 +421,10 @@ are vacuumed.  `include_sequences` (default false, since 2.10) adds the
 use it to check a dump, a migration or a copy, not a replica, whose sequence
 state differs from its primary's.  Unlogged sequences are left out on a
 standby, which has no state for them.  A materialized view that is not
-populated is left out too, with its indexes.  The generic overload takes `include_sequences` as its
-fourth argument: `pg_database_logical_checksum(boolean, boolean, text,
-include_sequences boolean)`.
+populated is left out too, with its indexes.  The generic overload takes
+`include_sequences` as its fourth argument:
+`pg_database_logical_checksum(boolean, boolean, text, include_sequences
+boolean)`.
 
 Each relation's checksum is combined with its qualified name
 (`schema.relname`) before it is aggregated, so moving rows from one table to

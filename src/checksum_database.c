@@ -287,13 +287,6 @@ collect_database_items(const DatabaseScanOptions *opts, Snapshot snapshot,
                  relkind != RELKIND_TOASTVALUE)
             continue;
 
-        /*
-         * A materialized view that is not populated has no content, which is
-         * a normal state (WITH NO DATA) and no reason to fail a strict scan.
-         */
-        if (!opts->physical && !classForm->relispopulated)
-            continue;
-
         if (!opts->include_indexes && relkind == RELKIND_INDEX)
             continue;
 
@@ -303,9 +296,14 @@ collect_database_items(const DatabaseScanOptions *opts, Snapshot snapshot,
                     oid_cmp_local) == NULL)
             continue;
 
-        /* Nor do the indexes of such a view, whose own flag is set. */
-        if (!opts->physical && relkind == RELKIND_INDEX &&
-            !index_table_is_populated(relid))
+        /*
+         * A materialized view that is not populated has no content, which is
+         * a normal state (WITH NO DATA) and no reason to fail a strict scan.
+         * Its indexes have none either, but their own flag is always set.
+         */
+        if (!opts->physical &&
+            !(relkind == RELKIND_INDEX ? index_table_is_populated(relid)
+              : classForm->relispopulated))
             continue;
 
         if (nitems >= capacity)

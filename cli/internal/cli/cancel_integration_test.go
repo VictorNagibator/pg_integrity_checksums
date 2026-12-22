@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,39 +15,21 @@ import (
 // (here: waits for a lock) for them.  When the command returns, the program
 // exits, so the server must have ended the query by then.
 func TestIntegrationCancel(t *testing.T) {
+	db, schema := setupCLITestSchema(t)
 	dsn := os.Getenv("PGICS_TEST_DSN")
-	if dsn == "" {
-		t.Skip("PGICS_TEST_DSN is not set")
-	}
 	ctx := context.Background()
-	db, err := pgdb.Open(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
 	locker, err := pgdb.Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer locker.Close()
 
-	schema := fmt.Sprintf("pgics_cancel_%d", time.Now().UnixNano())
-	for _, q := range []string{
-		"CREATE SCHEMA " + schema,
-		"CREATE TABLE " + schema + ".t (id int PRIMARY KEY)",
-	} {
-		if _, err := db.ExecContext(ctx, q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	defer db.ExecContext(ctx, "DROP SCHEMA "+schema+" CASCADE")
-
 	lock, err := locker.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Rollback()
-	if _, err := lock.ExecContext(ctx, "LOCK TABLE "+schema+".t IN ACCESS EXCLUSIVE MODE"); err != nil {
+	if _, err := lock.ExecContext(ctx, "LOCK TABLE "+schema+".accounts IN ACCESS EXCLUSIVE MODE"); err != nil {
 		t.Fatal(err)
 	}
 

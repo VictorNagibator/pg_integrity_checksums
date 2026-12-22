@@ -15,12 +15,9 @@ import (
 // which cancels the running queries on the server; see pgdb.OpenWithOptions.
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	go func() {
-		// A second signal ends the program at once, if the server does not
-		// answer the cancel request.
-		<-ctx.Done()
-		stop()
-	}()
+	// A second signal ends the program at once, if the server does not
+	// answer the cancel request.
+	context.AfterFunc(ctx, stop)
 	code := cli.Run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	if ctx.Err() != nil && code != 0 {
 		fmt.Fprintln(os.Stderr, "interrupted by a signal")

@@ -180,6 +180,7 @@ func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	if !comparable {
 		warnSchemaHashVersion(stderr, "pg_integrity_checksums update --yes")
 	}
+	warnUncomparedDefinitions(stderr, oldB, curB)
 	if format == "json" {
 		if err := writeVerifyJSON(out, oldB, changes, summary, *showOK); err != nil {
 			return commandError(stderr, err)

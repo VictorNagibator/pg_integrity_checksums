@@ -212,6 +212,47 @@ func TestCompareSchemaChanged(t *testing.T) {
 	}
 }
 
+func TestDefinitionHash(t *testing.T) {
+	schemaHash := "sha256:" + strings.Repeat("a", 64)
+	mk := func(pgVersion int, definition string) *Baseline {
+		b := New("0.1.0", KindLogical, "2.1.0", pgVersion, "app", testScope(), []Object{{
+			Kind: ObjectTable, Schema: "public", Name: "t", Status: StatusOK, Checksum: "1",
+			SchemaHash: schemaHash, DefinitionHash: definition,
+		}})
+		b.SchemaHashVersion = SchemaHashVersion
+		if err := b.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	one, two := "sha256:"+strings.Repeat("1", 64), "sha256:"+strings.Repeat("2", 64)
+	for _, tc := range []struct {
+		name       string
+		old, new   *Baseline
+		changed    int
+		uncompared int
+	}{
+		{"same", mk(160001, one), mk(160009, one), 0, 0},
+		{"changed", mk(160001, one), mk(160009, two), 1, 0},
+		{"other major", mk(120001, one), mk(190000, two), 0, 1},
+		{"no expressions", mk(120001, ""), mk(190000, ""), 0, 0},
+	} {
+		_, summary, comparable := DiffBaselines(tc.old, tc.new)
+		if !comparable || summary.SchemaChanged != tc.changed || summary.OK != 1-tc.changed {
+			t.Errorf("%s: comparable=%v summary=%+v", tc.name, comparable, summary)
+		}
+		if n := UncomparedDefinitions(tc.old, tc.new); n != tc.uncompared {
+			t.Errorf("%s: UncomparedDefinitions = %d, want %d", tc.name, n, tc.uncompared)
+		}
+	}
+
+	bad := mk(160001, one)
+	bad.Objects[0].DefinitionHash = "x"
+	if err := bad.Validate(); err == nil {
+		t.Error("an invalid definition_hash is accepted")
+	}
+}
+
 func TestStatsValidation(t *testing.T) {
 	b := New("0.1.0", KindLogical, "2.1.0", 160009, "app", testScope(), []Object{{
 		Kind: ObjectTable, Schema: "public", Name: "t", Status: StatusOK, Checksum: "1",

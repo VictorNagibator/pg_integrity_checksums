@@ -135,7 +135,7 @@ func TestReusableObject(t *testing.T) {
 	prior := map[string]baseline.Object{
 		tableKey: {Kind: baseline.ObjectTable, Schema: "app", Name: "t", Status: baseline.StatusOK, Checksum: "7", SchemaHash: hash, Stats: stats},
 	}
-	hashes := map[string]string{tableKey: hash}
+	hashes := map[string]objectHashes{tableKey: {schema: hash}}
 	statsByKey := map[string]*baseline.TableStats{tableKey: {Relfilenode: 10, Inserted: 1}}
 	current := baseline.Object{Kind: baseline.ObjectTable, Schema: "app", Name: "t", SchemaHash: hash, Stats: statsByKey[tableKey]}
 	reused, ok := reusableObject(table, current, prior, hashes, statsByKey)
@@ -151,10 +151,16 @@ func TestReusableObject(t *testing.T) {
 	idx := Candidate{Kind: baseline.ObjectIndex, Schema: "app", Name: "t_pkey", TableSchema: "app", TableName: "t"}
 	idxKey := candidateKey(idx)
 	prior[idxKey] = baseline.Object{Kind: baseline.ObjectIndex, Schema: "app", Name: "t_pkey", TableSchema: "app", TableName: "t", Status: baseline.StatusOK, Checksum: "8", SchemaHash: hash}
-	hashes[idxKey] = hash
+	hashes[idxKey] = objectHashes{schema: hash}
 	idxCurrent := baseline.Object{Kind: baseline.ObjectIndex, Schema: "app", Name: "t_pkey", TableSchema: "app", TableName: "t", SchemaHash: hash}
 	if reused, ok := reusableObject(idx, idxCurrent, prior, hashes, statsByKey); !ok || reused.Checksum != "8" {
 		t.Fatalf("index should be reusable: %#v %v", reused, ok)
+	}
+
+	// The expressions of a table are only in the hash of the table.
+	hashes[tableKey] = objectHashes{schema: hash, definition: hash}
+	if _, ok := reusableObject(idx, idxCurrent, prior, hashes, statsByKey); ok {
+		t.Fatal("a changed expression of the table must prevent reuse of its index")
 	}
 }
 

@@ -117,7 +117,8 @@ func Diff(oldObjects, currentObjects []Object) ([]Change, Summary) {
 				base.Reason = oldObj.Reason
 			}
 			summary.Skipped++
-		case oldObj.SchemaHash != "" && curObj.SchemaHash != "" && oldObj.SchemaHash != curObj.SchemaHash:
+		case hashesDiffer(oldObj.SchemaHash, curObj.SchemaHash) ||
+			hashesDiffer(oldObj.DefinitionHash, curObj.DefinitionHash):
 			// A schema change usually changes the checksum too, so classify it
 			// first and report it as a distinct category.
 			base.Status = "schema_changed"
@@ -184,4 +185,9 @@ func FailOn(summary Summary, mode string) bool {
 	default:
 		return summary.HasChanges()
 	}
+}
+
+// hashesDiffer compares two hashes of which either may be absent (empty).
+func hashesDiffer(a, b string) bool {
+	return a != "" && b != "" && a != b
 }

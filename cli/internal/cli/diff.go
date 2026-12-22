@@ -112,6 +112,7 @@ func runDiff(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if !comparable {
 		warnSchemaHashVersion(stderr, "re-capturing the older baseline")
 	}
+	warnUncomparedDefinitions(stderr, oldB, newB)
 	if format == "json" {
 		if err := writeDiffJSON(out, oldB, newB, changes, summary, showOK); err != nil {
 			return commandError(stderr, err)

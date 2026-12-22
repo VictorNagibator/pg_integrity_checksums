@@ -280,6 +280,7 @@ GiST, GIN, SP-GiST, BRIN and custom AMs), and for partitioned indexes.  The
 table must use the heap table access method, as for the table checksums.  The
 table is locked before the index, in the order PostgreSQL itself uses, so a
 concurrent `DROP INDEX` or `DROP TABLE` waits instead of deadlocking.
+Returns NULL for an index of a materialized view that is not populated.
 
 ```sql
 -- Logical content of any index
@@ -420,7 +421,7 @@ are vacuumed.  `include_sequences` (default false, since 2.10) adds the
 use it to check a dump, a migration or a copy, not a replica, whose sequence
 state differs from its primary's.  Unlogged sequences are left out on a
 standby, which has no state for them.  A materialized view that is not
-populated is left out too.  The generic overload takes `include_sequences` as its
+populated is left out too, with its indexes.  The generic overload takes `include_sequences` as its
 fourth argument: `pg_database_logical_checksum(boolean, boolean, text,
 include_sequences boolean)`.
 

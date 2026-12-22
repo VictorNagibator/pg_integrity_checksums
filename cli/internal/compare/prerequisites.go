@@ -149,10 +149,6 @@ func checkSides(ctx context.Context, source, target *pgdb.Side, out *Prerequisit
 	return nil
 }
 
-// sequencesNote says why the sequences of a logical replica differ.
-const sequencesNote = "logical replication does not keep sequences up to date: a comparison of sequences reports them as different unless they are synchronized " +
-	"(on PostgreSQL 19 and later with a publication FOR ALL SEQUENCES and ALTER SUBSCRIPTION ... REFRESH SEQUENCES)"
-
 func checkReplication(ctx context.Context, source, target *pgdb.Side, scope baseline.Scope, out *Prerequisites) {
 	var subs []pgdb.Subscription
 	if err := target.Guard(ctx, func() (err error) {
@@ -189,7 +185,9 @@ func checkReplication(ctx context.Context, source, target *pgdb.Side, scope base
 			}
 		}
 	}
-	out.add(SeverityInfo, "sequences", sequencesNote)
+	out.add(SeverityInfo, "sequences",
+		"logical replication does not keep sequences up to date: a comparison of sequences reports them as different unless they are synchronized "+
+			"(on PostgreSQL 19 and later with a publication FOR ALL SEQUENCES and ALTER SUBSCRIPTION ... REFRESH SEQUENCES)")
 
 	var pubs []pgdb.Publication
 	if err := source.Guard(ctx, func() (err error) {

@@ -289,7 +289,7 @@ WHERE r.checksum IS DISTINCT FROM f.checksum;
 UPDATE pg_index SET indisvalid = false
 WHERE indexrelid = 'dbrel.dbrel_t_a'::regclass;
 SELECT count(*) FROM pg_database_logical_checksums(relations => ARRAY['dbrel.dbrel_t_a'::regclass]);
-ERROR:  relation "dbrel_t_a" cannot be checksummed
+ERROR:  relation "dbrel.dbrel_t_a" cannot be checksummed
 DETAIL:  The index is invalid and has no content to checksum.
 HINT:  Set pg_integrity_checksums.strict = false to skip relations without a usable checksum.
 SET pg_integrity_checksums.strict = off;

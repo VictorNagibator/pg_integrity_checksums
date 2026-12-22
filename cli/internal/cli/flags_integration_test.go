@@ -5,15 +5,14 @@ import (
 	"compress/gzip"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/baseline"
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/pgdb"
@@ -383,13 +382,7 @@ func TestIntegrationNewHashOldExtension(t *testing.T) {
 	}
 	defer admin.ExecContext(ctx, "DROP DATABASE "+dbname)
 
-	cfg, err := pgx.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Database = dbname
-	oldDSN := stdlib.RegisterConnConfig(cfg)
-	defer stdlib.UnregisterConnConfig(oldDSN)
+	oldDSN := withRuntimeParams(t, dsn, "dbname="+dbname)
 	old, err := pgdb.Open(ctx, oldDSN)
 	if err != nil {
 		t.Fatal(err)
@@ -485,6 +478,88 @@ func TestIntegrationSchemaHashPortable(t *testing.T) {
 	code, out, _ = runCLI("verify", "--db", dsn, "--baseline", path, "--quiet")
 	if code != 1 || !strings.Contains(out, "schema_changed") {
 		t.Fatalf("schema change not detected: code=%d out=%s", code, out)
+	}
+}
+
+// TestIntegrationDefinitionHash checks that another expression is a schema
+// change, but not between PostgreSQL major versions, which print the same
+// expression differently. That there is one is compared across them too.
+func TestIntegrationDefinitionHash(t *testing.T) {
+	db, schema := setupCLITestSchema(t)
+	ctx := context.Background()
+	exec := func(statements ...string) {
+		t.Helper()
+		for _, q := range statements {
+			if _, err := db.ExecContext(ctx, strings.ReplaceAll(q, "$S", schema)); err != nil {
+				t.Fatalf("%s: %v", q, err)
+			}
+		}
+	}
+	// Empty tables, so that no checksum changes with an index expression.
+	exec("CREATE TABLE $S.d (a int DEFAULT 1)",
+		"CREATE TABLE $S.e (id int)",
+		"CREATE TABLE $S.c (a int, CONSTRAINT k CHECK (a > 1))",
+		"CREATE TABLE $S.p (a int) PARTITION BY RANGE ((a + 1))",
+		"CREATE TABLE $S.x (a int, CONSTRAINT x_a EXCLUDE USING btree (a WITH =) WHERE (a > 1))",
+		"CREATE INDEX e_expr ON $S.e ((id + 1))",
+		"CREATE INDEX e_where ON $S.e (id) WHERE id > 1",
+		"CREATE MATERIALIZED VIEW $S.mv AS SELECT 1 AS id")
+
+	dsn := os.Getenv("PGICS_TEST_DSN")
+	path := filepath.Join(t.TempDir(), "baseline.json")
+	otherMajor := filepath.Join(t.TempDir(), "other.json")
+	capturePath(t, schema, path)
+	b := loadBaselineForTest(t, path)
+	if b.PostgresVersion += 10000; b.PostgresVersion >= 200000 {
+		b.PostgresVersion -= 20000
+	}
+	if err := baseline.Save(otherMajor, b, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// verify returns the objects with another schema.
+	verify := func(path string, extra ...string) (changed []string, errOut string) {
+		t.Helper()
+		code, out, errOut := runCLI(append([]string{"verify", "--db", dsn, "--baseline", path, "--quiet", "--format", "json"}, extra...)...)
+		var report struct {
+			Changes []baseline.Change `json:"changes"`
+		}
+		if err := json.Unmarshal([]byte(out), &report); err != nil {
+			t.Fatalf("code=%d out=%s err=%s: %v", code, out, errOut, err)
+		}
+		for _, c := range report.Changes {
+			if c.Status != "schema_changed" {
+				t.Errorf("unexpected change: %+v", c)
+			}
+			changed = append(changed, c.Name)
+		}
+		slices.Sort(changed)
+		return changed, errOut
+	}
+	if changed, errOut := verify(path); len(changed) != 0 || errOut != "" {
+		t.Fatalf("unchanged: %v, err=%s", changed, errOut)
+	}
+
+	exec("ALTER TABLE $S.d ALTER a SET DEFAULT 2",
+		"ALTER TABLE $S.c DROP CONSTRAINT k, ADD CONSTRAINT k CHECK (a > 2)",
+		"DROP TABLE $S.p", "CREATE TABLE $S.p (a int) PARTITION BY RANGE ((a + 2))",
+		"ALTER TABLE $S.x DROP CONSTRAINT x_a, ADD CONSTRAINT x_a EXCLUDE USING btree (a WITH =) WHERE (a > 2)",
+		"DROP INDEX $S.e_expr", "CREATE INDEX e_expr ON $S.e ((id + 2))",
+		"DROP INDEX $S.e_where", "CREATE INDEX e_where ON $S.e (id) WHERE id > 0",
+		"DROP MATERIALIZED VIEW $S.mv", "CREATE MATERIALIZED VIEW $S.mv AS SELECT 2 - 1 AS id")
+	want := []string{"c", "d", "e_expr", "e_where", "mv", "p", "x", "x_a"}
+	if changed, _ := verify(path); !slices.Equal(changed, want) {
+		t.Errorf("other expressions: %v, want %v", changed, want)
+	}
+	changed, errOut := verify(otherMajor, "--allow-version-mismatch")
+	if len(changed) != 0 || !strings.Contains(errOut, fmt.Sprintf("expressions of %d object(s)", len(want))) {
+		t.Errorf("another major: %v, err=%s", changed, errOut)
+	}
+
+	exec("ALTER TABLE $S.d ALTER a DROP DEFAULT", "ALTER TABLE $S.c DROP CONSTRAINT k",
+		"DROP INDEX $S.e_where", "CREATE INDEX e_where ON $S.e (id)")
+	if changed, _ := verify(otherMajor, "--allow-version-mismatch"); !slices.Equal(changed, []string{"c", "d", "e_where"}) {
+		t.Errorf("another major, dropped expressions: %v", changed)
 	}
 }
 

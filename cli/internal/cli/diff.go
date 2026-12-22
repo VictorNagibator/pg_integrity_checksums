@@ -16,7 +16,7 @@ import (
 func runDiff(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("diff", stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: pg_integrity_checksums diff [--format text|json] [--show-ok] [--no-fail] OLD NEW")
+		fmt.Fprintln(stderr, "usage: pg_integrity_checksums diff [--format text|json|junit] [--output FILE] [--key-file FILE] [--show-ok] [--no-fail] OLD NEW")
 	}
 	formatValue := "text"
 	outputPath := "-"
@@ -112,6 +112,7 @@ func runDiff(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if !comparable {
 		warnSchemaHashVersion(stderr, "re-capturing the older baseline")
 	}
+	warnUncomparedDefinitions(stderr, oldB, newB)
 	if format == "json" {
 		if err := writeDiffJSON(out, oldB, newB, changes, summary, showOK); err != nil {
 			return commandError(stderr, err)

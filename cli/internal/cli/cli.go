@@ -109,6 +109,16 @@ func warnSchemaHashVersion(stderr io.Writer, remedy string) {
 		"Refresh with %s.\n", remedy)
 }
 
+// warnUncomparedDefinitions says that a changed expression is not reported
+// between PostgreSQL major versions.
+func warnUncomparedDefinitions(stderr io.Writer, oldB, newB *baseline.Baseline) {
+	if n := baseline.UncomparedDefinitions(oldB, newB); n > 0 {
+		fmt.Fprintf(stderr, "warning: the expressions of %d object(s) (defaults, CHECK constraints, index expressions, view queries) are not compared: "+
+			"PostgreSQL %d and %d can print them differently (data, columns and other constraints are compared)\n",
+			n, oldB.PostgresVersion/10000, newB.PostgresVersion/10000)
+	}
+}
+
 // snapshotError reports a failed snapshot.  A baseline that does not match
 // the server (see checkCompatibility) exits with 3, like an invalid baseline;
 // other errors exit with the usual command error code.
@@ -133,7 +143,7 @@ func checkCompatibility(oldB, curB *baseline.Baseline, allowVersion bool) error 
 	if oldB.Hash != curB.Hash {
 		return fmt.Errorf("baseline hash %q, current hash %q", oldB.Hash, curB.Hash)
 	}
-	if !allowVersion && oldB.PostgresVersion/10000 != curB.PostgresVersion/10000 {
+	if !allowVersion && !baseline.SameMajor(oldB, curB) {
 		return fmt.Errorf("baseline PostgreSQL %d, current PostgreSQL %d",
 			oldB.PostgresVersion, curB.PostgresVersion)
 	}

@@ -112,9 +112,17 @@ type Report struct {
 	// Sequences.
 	Sequences       []Sequence       `json:"sequences,omitempty"`
 	SequenceSummary *SequenceSummary `json:"sequence_summary,omitempty"`
-	// Warnings are the messages also passed to Options.Warn.  They are not
-	// part of the JSON report.
-	Warnings []string `json:"-"`
+	// Warnings are the messages also passed to Options.Warn.
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// AddWarnings adds the warnings that the report does not have yet.
+func (r *Report) AddWarnings(warnings []string) {
+	for _, w := range warnings {
+		if !slices.Contains(r.Warnings, w) {
+			r.Warnings = append(r.Warnings, w)
+		}
+	}
 }
 
 // HasDifferences reports whether a table or a compared sequence differs.
@@ -142,7 +150,7 @@ type tableName struct {
 // Run compares every table in scope.  Each side is read in the snapshot of
 // its Side; an error in one table is reported in that table and the
 // others are still compared.  An error is returned only when the tables
-// cannot be listed or a key names an unknown table.
+// cannot be listed, a key names an unknown table or ctx is canceled.
 func Run(ctx context.Context, source, target *pgdb.Side, opts Options) (Report, error) {
 	var report Report
 	warn := func(format string, args ...any) {
@@ -177,8 +185,7 @@ func Run(ctx context.Context, source, target *pgdb.Side, opts Options) (Report, 
 	report.Source = SideInfo{source.Database, source.ExtensionVersion, source.PostgresVersion}
 	report.Target = SideInfo{target.Database, target.ExtensionVersion, target.PostgresVersion}
 	if source.ExtensionVersion != target.ExtensionVersion {
-		warn("source extension %s, target extension %s; a release that changed checksum values makes equal rows differ",
-			source.ExtensionVersion, target.ExtensionVersion)
+		warn(extensionVersionsDiffer, source.ExtensionVersion, target.ExtensionVersion)
 	}
 
 	targetByName := make(map[tableName]pgdb.SideTable, len(targetTables))
@@ -198,6 +205,11 @@ func Run(ctx context.Context, source, target *pgdb.Side, opts Options) (Report, 
 		}
 		key, explicit := opts.Keys[s.Schema+"."+s.Name]
 		report.Tables = append(report.Tables, compareOne(ctx, source, target, s, t, key, explicit, opts.Buckets, opts.MaxRows, warn))
+		// Not an error of this table: a report of an interrupted comparison
+		// would pass for the result.
+		if err := ctx.Err(); err != nil {
+			return Report{}, err
+		}
 	}
 	for _, t := range targetTables {
 		if !sourceNames[tableName{t.Schema, t.Name}] {
@@ -365,7 +377,11 @@ func DiffTable(ctx context.Context, source, target *pgdb.Side, schema, name stri
 	}
 	var warnings []string
 	warn := func(format string, args ...any) { warnings = append(warnings, fmt.Sprintf(format, args...)) }
-	return compareOne(ctx, source, target, s, t, opts.Key, opts.ExplicitKey, opts.Buckets, opts.MaxRows, warn), warnings, nil
+	res := compareOne(ctx, source, target, s, t, opts.Key, opts.ExplicitKey, opts.Buckets, opts.MaxRows, warn)
+	if err := ctx.Err(); err != nil {
+		return Table{}, nil, err
+	}
+	return res, warnings, nil
 }
 
 // Recheck kinds, besides the tablediff kinds of a row that still differs.

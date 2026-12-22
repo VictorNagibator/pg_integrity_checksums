@@ -248,7 +248,8 @@ without checking anything.  An empty database, or an existing schema without
 tables, is captured as an empty baseline, and objects created there later are
 reported as new.  `verify` and `update` apply the same rule to a baseline
 without objects, and `compare` fails when its filters match no table on either
-side.  A malformed glob (`app.[x`) is an error in every command.
+side.  A malformed glob (`app.[x`) is an error in every command.  `*` and `?`
+match any character, also `/`.
 
 `--kind physical` is opt-in.  A physical baseline is tied to one cluster;
 it records `system_identifier` and cannot be used against another cluster.
@@ -392,19 +393,22 @@ pg_integrity_checksums compare --source "$PRIMARY_URL" --target "$REPLICA_URL" \
   concerns only tables outside the scope is a warning.
 - `--sequences` also compares the sequences of the scope by
   `pg_sequence_logical_checksum` (extension 2.9.0 or later on both sides).
-  Logical replication does not copy sequences, so on a subscriber they differ
-  unless synchronized.  `--recheck` does not read them again.
+  Logical replication does not keep sequences up to date, so on a subscriber
+  they differ unless [synchronized](logical-replica.md#4-what-a-mismatch-means).
+  `--recheck` does not read them again.
 - Checksums use FNV-1a 64-bit.  `--workers` sets
   `pg_integrity_checksums.workers` on both servers, which parallelizes the
   bucket scans.  `--timeout`, `--connect-timeout` and `--application-name`
   apply to both connections.
 
 `--format` accepts `text`, `json` or `junit` (one test case per table and
-compared sequence); `--show-ok` lists equal tables in the text report, and
-`--metrics-file` also writes [Prometheus metrics](#prometheus-metrics).  Exit
-code is `1` when anything differs (including tables only on one side, schema
-differences, sequences and per-table errors) unless `--no-fail` is
-given, `0` when the databases match and `2` for operational errors.
+compared sequence); the JSON report also has the `warnings` that go to stderr,
+such as different extension versions.  `--show-ok` lists equal tables in the
+text report, and `--metrics-file` also writes
+[Prometheus metrics](#prometheus-metrics).  Exit code is `1` when anything
+differs (including tables only on one side, schema differences, sequences and
+per-table errors) unless `--no-fail` is given, `0` when the databases match
+and `2` for operational errors.
 
 ### `mcp`
 
@@ -448,7 +452,7 @@ The tools:
 | `recheck_rows` | Compares the rows of up to 1000 `key_hash` values again, in new snapshots: `equal` or `absent` when the difference is gone, `missing`, `extra` or `changed` when it is still there. |
 | `check_prerequisites` | Checks what makes equal data compare as different: extension versions, server encodings and, when target is a logical replication subscriber, disabled subscriptions, tables whose initial copy is not done, and publications on source with a row filter, a column list or without some operations.  Each finding has a severity (`error`, `warning`, `info`); `ok` is true when there is no error.  What concerns only tables outside the scope is a warning, and so is a catalog it cannot read. |
 | `wait_for_catchup` | Takes `pg_current_wal_lsn()` on source (the primary) and waits until the slots of target's subscriptions (or `slots`) have confirmed it, up to `timeout_seconds` (default 60, at most 600).  Returns `caught_up` false with a hint when they do not. |
-| `compare_sequences` | Compares the sequences of the scope by `pg_sequence_logical_checksum` (extension 2.9.0 or later), with their last values.  Logical replication does not copy sequences, so on a subscriber they differ unless synchronized. |
+| `compare_sequences` | Compares the sequences of the scope by `pg_sequence_logical_checksum` (extension 2.9.0 or later), with their last values.  Logical replication does not keep sequences up to date, so on a subscriber they differ unless [synchronized](logical-replica.md#4-what-a-mismatch-means). |
 
 - Each tool call reads each database in a new snapshot, and the two
   snapshots are independent, as in `compare`.  On databases being written
@@ -734,6 +738,10 @@ An alert on the age does not fire when the file was never written; add
 | 3 | Invalid baseline: format, JSON, kind or incompatible version |
 | 4 | `update`/destructive operation refused without `--yes` |
 
+Ctrl-C or `SIGTERM` cancels the running query on the server, writes no
+baseline or report and exits with 2.  A second signal ends the program without
+waiting for the server.
+
 ## Baseline formats
 
 ### v1 — FNV-1a 32-bit
@@ -840,6 +848,15 @@ Rules:
   creation order).  Hashes of different versions are not compared: verify and
   diff then report data changes only and print a warning; `update --yes`
   re-captures the baseline with current hashes.
+- `definition_hash` is a SHA-256 of the expressions of the object: defaults,
+  generated columns, `CHECK` constraints, the partition key, an index with an
+  expression or a predicate, the query of a materialized view.  It is absent
+  when there are none.  Verify and diff report a different one as
+  `schema_changed` too, but only between baselines of the same PostgreSQL
+  major version: releases print the same expression differently.  Across
+  versions they print a warning instead.  `schema_hash` records which columns
+  have a default and how many `CHECK` constraints there are, so adding or
+  dropping one is reported across versions too.
 - `stats` is table-only change-detection data from `pg_stat_all_tables` plus
   `relfilenode`; it is used only by `--changed-since`.
 - Objects are sorted by `kind`, `schema`, `name`.

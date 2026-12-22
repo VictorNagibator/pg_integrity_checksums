@@ -1,0 +1,44 @@
+# GitHub sometimes finds no runner for a job of a nightly run, mostly for
+# macOS: the job is cancelled after about 15 minutes without having started.
+# That says nothing about the code, so run such jobs again, once.  A run with
+# a job that did start and failed is left alone.
+name: Rerun without runner
+
+on:
+  workflow_run:
+    workflows: [ CI, Quality, C analysis, Big-endian, CLI, CLI Integration ]
+    types: [ completed ]
+    branches: [ main ]  # where scheduled runs are
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: Rerun jobs that got no runner
+    if: >-
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Rerun
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          # Jobs that did not succeed: number of steps (0: never started), name.
+          jobs="$(gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/1/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")
+                  | "\(.steps | length) \(.name)"')"
+          echo "$jobs"
+          if [ -z "$jobs" ]; then
+            echo "No failed job."
+          elif grep -qv '^0 ' <<<"$jobs"; then
+            echo "A job that started has failed: not running it again."
+          else
+            gh api --method POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs"
+          fi

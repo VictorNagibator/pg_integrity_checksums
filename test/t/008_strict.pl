@@ -60,7 +60,7 @@ for my $call (@calls)
     like($stderr, qr/corrupt|invalid page|cannot be checksummed/,
         "$label: the error names the problem");
     like($stderr,
-        qr/while computing the database checksum of relation "corrupt_t"/,
+        qr/while computing the database checksum of relation "public\.corrupt_t"/,
         "$label: the error names the relation");
 
     # Strict mode off: the table is skipped with a warning.
@@ -69,7 +69,7 @@ for my $call (@calls)
         "SET pg_integrity_checksums.strict = off; SELECT $expr",
         stdout => \$stdout, stderr => \$stderr);
     is($ret, 0, "$label: strict = off completes");
-    like($stderr, qr/skipping relation \d+ while computing database checksum/,
+    like($stderr, qr/skipping relation "public\.corrupt_t" while computing database checksum/,
         "$label: strict = off warns about the skipped relation");
     like($stderr, qr/database checksum skipped 1 relation\(s\)/,
         "$label: strict = off emits the summary warning");
@@ -127,7 +127,7 @@ SKIP:
         stdout => \$stdout, stderr => \$stderr);
     isnt($ret, 0, 'standby: strict by default, unlogged table fails the call');
     like($stderr,
-        qr/while computing the database checksum of relation "unlogged_t"/,
+        qr/while computing the database checksum of relation "public\.unlogged_t"/,
         'standby: the error names the unlogged table');
 
     $stdout = $stderr = '';
@@ -136,7 +136,7 @@ SKIP:
           . 'SELECT pg_database_logical_checksum(false, true)',
         stdout => \$stdout, stderr => \$stderr);
     is($ret, 0, 'standby: strict = off completes');
-    like($stderr, qr/skipping relation \d+ while computing database checksum/,
+    like($stderr, qr/skipping relation "public\.unlogged_t" while computing database checksum/,
         'standby: strict = off warns about the unlogged table');
 
     # Without the unlogged table, primary and standby agree again.

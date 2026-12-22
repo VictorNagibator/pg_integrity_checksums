@@ -9,9 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
-
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/baseline"
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/pgdb"
 )
@@ -235,13 +232,7 @@ func TestIntegrationSequencesOldExtension(t *testing.T) {
 	}
 	defer admin.ExecContext(ctx, "DROP DATABASE "+dbname)
 
-	cfg, err := pgx.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Database = dbname
-	oldDSN := stdlib.RegisterConnConfig(cfg)
-	defer stdlib.UnregisterConnConfig(oldDSN)
+	oldDSN := withRuntimeParams(t, dsn, "dbname="+dbname)
 	old, err := pgdb.Open(ctx, oldDSN)
 	if err != nil {
 		t.Fatal(err)

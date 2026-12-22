@@ -77,7 +77,7 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN
     GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT, ctx = PG_EXCEPTION_CONTEXT;
     RAISE WARNING 'error: %, names the index: %', msg,
-        ctx LIKE '%relation "dbgroup_t_bad"%';
+        ctx LIKE '%relation "dbgroup.dbgroup_t_bad"%';
 END
 $$;
 

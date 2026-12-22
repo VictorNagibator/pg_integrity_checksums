@@ -152,7 +152,11 @@ the rows really differ.  Common causes:
 Sequences are not part of a publication of tables: the subscriber's
 sequences keep their own values, so `pg_sequence_logical_checksum` (and a
 CLI baseline that includes sequences) differs even when every table
-matches.
+matches.  PostgreSQL 19 can copy their state: publish them with
+`CREATE PUBLICATION ... FOR ALL SEQUENCES`, and run
+`ALTER SUBSCRIPTION ... REFRESH SEQUENCES` on the subscriber before you
+compare.  They are copied only then and when the subscription first gets
+them, not with every `nextval()`.
 
 ## 5. Find the differing rows
 

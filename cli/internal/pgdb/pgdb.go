@@ -4,9 +4,7 @@ package pgdb
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -16,7 +14,10 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/baseline"
 )
@@ -104,6 +105,10 @@ type ConnectOptions struct {
 	ApplicationName string
 }
 
+// cancelTimeout is how long a canceled query may take to end on the server
+// before its connection is given up.
+const cancelTimeout = 5 * time.Second
+
 // Open creates a single-connection pool. One connection is intentional:
 // capture and verify must run in one repeatable-read transaction and must not
 // read different tables from different snapshots. If dsn is empty,
@@ -115,6 +120,12 @@ func Open(ctx context.Context, dsn string) (*sql.DB, error) {
 // OpenWithOptions is Open with a configurable connect timeout and
 // application_name. The pool is limited to one connection because the CLI
 // intentionally keeps capture/verify on a single snapshot.
+//
+// When ctx is canceled during a query, the query is canceled on the server
+// and returns only then.  By default pgx closes the connection and sends the
+// cancel request in the background: the program exits before that, and the
+// server, which notices a closed connection only when it writes to it, goes
+// on with a scan that can take hours.
 func OpenWithOptions(ctx context.Context, dsn string, opts ConnectOptions) (*sql.DB, error) {
 	if dsn == "" {
 		dsn = strings.TrimSpace(os.Getenv("DATABASE_URL"))
@@ -127,10 +138,14 @@ func OpenWithOptions(ctx context.Context, dsn string, opts ConnectOptions) (*sql
 			fmt.Fprintln(os.Stderr, w)
 		}
 	}
-	db, err := sql.Open("pgx", dsn)
+	config, err := pgx.ParseConfig(dsn)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("connect: %w", err)
 	}
+	config.BuildContextWatcherHandler = func(conn *pgconn.PgConn) ctxwatch.Handler {
+		return &pgconn.CancelRequestContextWatcherHandler{Conn: conn, DeadlineDelay: cancelTimeout}
+	}
+	db := stdlib.OpenDB(*config)
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	pingCtx, cancel := context.WithTimeout(ctx, opts.Timeout)
@@ -255,7 +270,7 @@ func Snapshot(ctx context.Context, db *sql.DB, opts Options) (*baseline.Baseline
 		}
 	}
 
-	schemaHashes, statsByKey, err := candidateSchemas(ctx, tx, candidates, statsByOID)
+	hashes, statsByKey, err := candidateSchemas(ctx, tx, candidates, statsByOID)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +281,7 @@ func Snapshot(ctx context.Context, db *sql.DB, opts Options) (*baseline.Baseline
 		return nil, err
 	}
 
-	objects, err := checksumCandidates(ctx, tx, extSchema, candidates, schemaHashes, statsByKey, opts)
+	objects, err := checksumCandidates(ctx, tx, extSchema, candidates, hashes, statsByKey, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -417,14 +432,23 @@ func disableChangedOnStandby(ctx context.Context, tx *sql.Tx, opts *Options) err
 	return nil
 }
 
-// candidateSchemas computes the schema hash of every candidate and picks
-// the statistics of every table, keyed by candidateKey.
+// objectHashes are the SchemaHash and DefinitionHash of a baseline.Object.
+type objectHashes struct {
+	schema, definition string
+}
+
+func hashesOf(o baseline.Object) objectHashes {
+	return objectHashes{o.SchemaHash, o.DefinitionHash}
+}
+
+// candidateSchemas computes the hashes of every candidate and picks the
+// statistics of every table, keyed by candidateKey.
 //
 // Both are needed for every candidate before any checksum, because an index
 // can be reused only if its table is unchanged and index candidates are
 // sorted before tables.
-func candidateSchemas(ctx context.Context, tx *sql.Tx, candidates []Candidate, statsByOID map[int64]*baseline.TableStats) (map[string]string, map[string]*baseline.TableStats, error) {
-	schemaHashes := make(map[string]string, len(candidates))
+func candidateSchemas(ctx context.Context, tx *sql.Tx, candidates []Candidate, statsByOID map[int64]*baseline.TableStats) (map[string]objectHashes, map[string]*baseline.TableStats, error) {
+	hashes := make(map[string]objectHashes, len(candidates))
 	statsByKey := make(map[string]*baseline.TableStats)
 	restoreSettings, err := pinSchemaHashSettings(ctx, tx)
 	if err != nil {
@@ -436,7 +460,7 @@ func candidateSchemas(ctx context.Context, tx *sql.Tx, candidates []Candidate, s
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s %s.%s schema: %w", c.Kind, c.Schema, c.Name, err)
 		}
-		schemaHashes[key] = h
+		hashes[key] = h
 		if c.Kind == baseline.ObjectTable {
 			// nil (no statistics, or a table created after they were read)
 			// disables --changed-since for this table.
@@ -446,13 +470,13 @@ func candidateSchemas(ctx context.Context, tx *sql.Tx, candidates []Candidate, s
 	if err := restoreSettings(); err != nil {
 		return nil, nil, err
 	}
-	return schemaHashes, statsByKey, nil
+	return hashes, statsByKey, nil
 }
 
 // checksumCandidates checksums every candidate, or reuses its checksum from
 // opts.Prior when opts.ChangedOnly allows it, and returns the baseline
 // objects in candidate order.
-func checksumCandidates(ctx context.Context, tx *sql.Tx, extSchema string, candidates []Candidate, schemaHashes map[string]string, statsByKey map[string]*baseline.TableStats, opts Options) ([]baseline.Object, error) {
+func checksumCandidates(ctx context.Context, tx *sql.Tx, extSchema string, candidates []Candidate, hashes map[string]objectHashes, statsByKey map[string]*baseline.TableStats, opts Options) ([]baseline.Object, error) {
 	objects := make([]baseline.Object, 0, len(candidates))
 	for _, c := range candidates {
 		key := candidateKey(c)
@@ -460,16 +484,17 @@ func checksumCandidates(ctx context.Context, tx *sql.Tx, extSchema string, candi
 			opts.Progress(fmt.Sprintf("%s %s.%s", c.Kind, c.Schema, c.Name))
 		}
 		obj := baseline.Object{
-			Kind:        c.Kind,
-			Schema:      c.Schema,
-			Name:        c.Name,
-			TableSchema: c.TableSchema,
-			TableName:   c.TableName,
-			SchemaHash:  schemaHashes[key],
-			Stats:       statsByKey[key],
+			Kind:           c.Kind,
+			Schema:         c.Schema,
+			Name:           c.Name,
+			TableSchema:    c.TableSchema,
+			TableName:      c.TableName,
+			SchemaHash:     hashes[key].schema,
+			DefinitionHash: hashes[key].definition,
+			Stats:          statsByKey[key],
 		}
 		if opts.ChangedOnly {
-			if reused, ok := reusableObject(c, obj, opts.Prior, schemaHashes, statsByKey); ok {
+			if reused, ok := reusableObject(c, obj, opts.Prior, hashes, statsByKey); ok {
 				if opts.Reused != nil {
 					*opts.Reused++
 				}
@@ -784,12 +809,20 @@ func isAlwaysExcludedSchema(s string) bool {
 		strings.HasPrefix(s, "pg_toast_temp_")
 }
 
-// ValidatePatterns rejects malformed glob patterns. path.Match reports them
+// matchGlob is path.Match without its rule that wildcards do not match a
+// slash: a name such as "a/b" is not a path. The slash is replaced by NUL,
+// which no PostgreSQL name contains.
+func matchGlob(pattern, name string) (bool, error) {
+	return path.Match(strings.ReplaceAll(pattern, "/", "\x00"),
+		strings.ReplaceAll(name, "/", "\x00"))
+}
+
+// ValidatePatterns rejects malformed glob patterns. matchGlob reports them
 // only as an error of every comparison, which the filters below cannot return:
 // a malformed --exclude-table would silently exclude nothing.
 func ValidatePatterns(option string, patterns []string) error {
 	for _, pattern := range patterns {
-		if _, err := path.Match(pattern, ""); err != nil {
+		if _, err := matchGlob(pattern, ""); err != nil {
 			return fmt.Errorf("%s: malformed pattern %q", option, pattern)
 		}
 	}
@@ -815,7 +848,7 @@ func ValidateScope(scope baseline.Scope) error {
 // matchesSchema applies shell-style glob patterns such as app_*.
 func matchesSchema(patterns []string, schema string) bool {
 	for _, pattern := range patterns {
-		if ok, _ := path.Match(pattern, schema); ok {
+		if ok, _ := matchGlob(pattern, schema); ok {
 			return true
 		}
 	}
@@ -833,7 +866,7 @@ func MatchesTable(patterns []string, schema, table string) bool {
 		if !strings.Contains(pattern, ".") {
 			target = table
 		}
-		if ok, _ := path.Match(pattern, target); ok {
+		if ok, _ := matchGlob(pattern, target); ok {
 			return true
 		}
 	}
@@ -944,7 +977,7 @@ func statsEqual(prior, current *baseline.TableStats) bool {
 // previous baseline. It requires an unchanged schema, unchanged table counters
 // and, for an index, an unchanged owning table. This is a performance hint;
 // any uncertainty falls back to a real checksum.
-func reusableObject(c Candidate, current baseline.Object, prior map[string]baseline.Object, hashes map[string]string, statsByKey map[string]*baseline.TableStats) (baseline.Object, bool) {
+func reusableObject(c Candidate, current baseline.Object, prior map[string]baseline.Object, hashes map[string]objectHashes, statsByKey map[string]*baseline.TableStats) (baseline.Object, bool) {
 	if prior == nil {
 		return baseline.Object{}, false
 	}
@@ -952,7 +985,7 @@ func reusableObject(c Candidate, current baseline.Object, prior map[string]basel
 	if !ok || p.Status != baseline.StatusOK || p.Checksum == "" || p.SchemaHash == "" {
 		return baseline.Object{}, false
 	}
-	if p.SchemaHash != current.SchemaHash {
+	if hashesOf(p) != hashesOf(current) {
 		return baseline.Object{}, false
 	}
 
@@ -964,7 +997,7 @@ func reusableObject(c Candidate, current baseline.Object, prior map[string]basel
 	case baseline.ObjectIndex:
 		tableKey := baseline.ObjectKey(baseline.ObjectTable, c.TableSchema, c.TableName)
 		pt, ok := prior[tableKey]
-		if !ok || pt.SchemaHash == "" || pt.SchemaHash != hashes[tableKey] {
+		if !ok || pt.SchemaHash == "" || hashesOf(pt) != hashes[tableKey] {
 			return baseline.Object{}, false
 		}
 		if !statsEqual(pt.Stats, statsByKey[tableKey]) {
@@ -989,39 +1022,65 @@ func reusableObject(c Candidate, current baseline.Object, prior map[string]basel
 // still produces the same hash for the same schema: constraints are ordered by
 // name (a restore creates them in another order than the original DDL did),
 // and the caller pins the settings that change how names are spelled (see
-// pinSchemaHashSettings). The result is baseline.SchemaHashVersion 3: columns are numbered by
-// position among live columns, because attnum (which counts dropped columns)
-// changes after a dump/restore.
-func schemaHash(ctx context.Context, tx *sql.Tx, c Candidate) (string, error) {
+// pinSchemaHashSettings). Columns are numbered by position among live
+// columns, because attnum (which counts dropped columns) changes after a
+// dump/restore; see baseline.SchemaHashVersion.
+//
+// Expressions are not in the schema hash, because PostgreSQL releases print
+// the same one differently: only that there is one. Their text is in the
+// definition hash, which is empty for an object without expressions.
+func schemaHash(ctx context.Context, tx *sql.Tx, c Candidate) (objectHashes, error) {
 	var spec string
+	var definition sql.NullString
 	switch c.Kind {
 	case baseline.ObjectTable:
 		query := "SELECT c.relkind::text || '|' || c.relpersistence::text || '|' || " +
 			"COALESCE(array_to_string(c.reloptions, ','), '') || '|' || " +
-			"COALESCE(pg_get_partkeydef(c.oid), '') || '|' || " +
-			"CASE WHEN c.relkind = 'm' THEN pg_get_viewdef(c.oid, true) ELSE '' END || '|' || " +
-			"COALESCE((SELECT string_agg(a.ord::text || ':' || quote_ident(a.attname) || ':' || " +
+			"COALESCE(CASE WHEN p.partexprs IS NULL THEN pg_get_partkeydef(c.oid) " +
+			"ELSE p.partstrat::text || ' (expression)' END, '') || '|' || " +
+			"COALESCE(cols.spec, '') || '|' || COALESCE(cons.spec, ''), " +
+			"NULLIF(concat_ws(' | ', " +
+			"CASE WHEN p.partexprs IS NOT NULL THEN 'PARTITION BY ' || pg_get_partkeydef(c.oid) END, " +
+			"cols.definition, cons.definition, " +
+			"CASE WHEN c.relkind = 'm' THEN 'AS ' || pg_get_viewdef(c.oid, true) END), '') " +
+			"FROM pg_class c LEFT JOIN pg_partitioned_table p ON p.partrelid = c.oid " +
+			"CROSS JOIN LATERAL (SELECT " +
+			"string_agg(a.ord::text || ':' || quote_ident(a.attname) || ':' || " +
 			"format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull::text || ':' || " +
 			"a.attidentity::text || ':' || a.attgenerated::text || ':' || " +
-			"COALESCE(coll.collname, '') || ':' || " +
-			"COALESCE(pg_get_expr(d.adbin, d.adrelid), ''), ' | ' ORDER BY a.ord) " +
+			"COALESCE(coll.collname, '') || ':' || (d.oid IS NOT NULL)::text, ' | ' ORDER BY a.ord) AS spec, " +
+			"string_agg('DEFAULT ' || a.ord::text || ':' || pg_get_expr(d.adbin, d.adrelid), ' | ' ORDER BY a.ord) AS definition " +
 			"FROM (SELECT x.*, row_number() OVER (ORDER BY x.attnum) AS ord FROM pg_attribute x " +
-			"WHERE x.attrelid = c.oid AND x.attnum > 0 AND NOT x.attisdropped) a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum " +
-			"LEFT JOIN pg_collation coll ON coll.oid = a.attcollation " +
-			"), '') || '|' || " +
-			"COALESCE((SELECT string_agg(pg_get_constraintdef(con.oid, true), ' | ' ORDER BY con.conname) " +
-			"FROM pg_constraint con WHERE con.conrelid = c.oid AND con.contype <> 'n'), '')" +
-			" FROM pg_class c WHERE c.oid = $1"
-		if err := tx.QueryRowContext(ctx, query, c.OID).Scan(&spec); err != nil {
-			return "", err
+			"WHERE x.attrelid = c.oid AND x.attnum > 0 AND NOT x.attisdropped) a " +
+			"LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum " +
+			"LEFT JOIN pg_collation coll ON coll.oid = a.attcollation) cols " +
+			// Only CHECK, and EXCLUDE by its index, can have expressions.
+			"CROSS JOIN LATERAL (SELECT " +
+			"string_agg(CASE WHEN k.expr THEN k.contype::text || ':' || k.convalidated::text || ':' || k.connoinherit::text " +
+			"ELSE k.def END, ' | ' ORDER BY k.conname) AS spec, " +
+			"string_agg(CASE WHEN k.expr THEN k.def END, ' | ' ORDER BY k.conname) AS definition " +
+			"FROM (SELECT con.*, pg_get_constraintdef(con.oid, true) AS def, " +
+			"con.contype = 'c' OR EXISTS (SELECT 1 FROM pg_index i WHERE i.indexrelid = con.conindid " +
+			"AND (i.indexprs IS NOT NULL OR i.indpred IS NOT NULL)) AS expr " +
+			"FROM pg_constraint con WHERE con.conrelid = c.oid AND con.contype <> 'n') k) cons " +
+			"WHERE c.oid = $1"
+		if err := tx.QueryRowContext(ctx, query, c.OID).Scan(&spec, &definition); err != nil {
+			return objectHashes{}, err
 		}
 	case baseline.ObjectIndex:
-		query := "SELECT pg_get_indexdef(c.oid) || '|' || am.amname || '|' || " +
-			"COALESCE(array_to_string(c.reloptions, ','), '') " +
+		query := "SELECT CASE WHEN e.expr THEN i.indisunique::text || ':' || i.indnkeyatts::text || ':' || " +
+			"(i.indpred IS NOT NULL)::text || ':' || " +
+			"(SELECT string_agg(CASE WHEN i.indkey[k - 1] = 0 THEN '(expression)' " +
+			"ELSE pg_get_indexdef(c.oid, k, false) END, ',' ORDER BY k) FROM generate_series(1, i.indnatts::int) k) " +
+			"ELSE pg_get_indexdef(c.oid) END || '|' || am.amname || '|' || " +
+			"COALESCE(array_to_string(c.reloptions, ','), ''), " +
+			"CASE WHEN e.expr THEN pg_get_indexdef(c.oid) END " +
 			"FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid " +
-			"JOIN pg_am am ON am.oid = c.relam WHERE c.oid = $1"
-		if err := tx.QueryRowContext(ctx, query, c.OID).Scan(&spec); err != nil {
-			return "", err
+			"JOIN pg_am am ON am.oid = c.relam " +
+			"CROSS JOIN LATERAL (SELECT i.indexprs IS NOT NULL OR i.indpred IS NOT NULL AS expr) e " +
+			"WHERE c.oid = $1"
+		if err := tx.QueryRowContext(ctx, query, c.OID).Scan(&spec, &definition); err != nil {
+			return objectHashes{}, err
 		}
 	case baseline.ObjectSequence:
 		// The parameters pg_dump restores with CREATE SEQUENCE; the owning
@@ -1032,13 +1091,16 @@ func schemaHash(ctx context.Context, tx *sql.Tx, c Candidate) (string, error) {
 			"s.seqcache::text || '|' || s.seqcycle::text " +
 			"FROM pg_class c JOIN pg_sequence s ON s.seqrelid = c.oid WHERE c.oid = $1"
 		if err := tx.QueryRowContext(ctx, query, c.OID).Scan(&spec); err != nil {
-			return "", err
+			return objectHashes{}, err
 		}
 	default:
-		return "", fmt.Errorf("unknown object kind %q", c.Kind)
+		return objectHashes{}, fmt.Errorf("unknown object kind %q", c.Kind)
 	}
-	sum := sha256.Sum256([]byte(spec))
-	return "sha256:" + hex.EncodeToString(sum[:]), nil
+	hashes := objectHashes{schema: baseline.SHA256Hex([]byte(spec))}
+	if definition.Valid {
+		hashes.definition = baseline.SHA256Hex([]byte(definition.String))
+	}
+	return hashes, nil
 }
 
 // extensionSchema returns the schema the extension is installed in.

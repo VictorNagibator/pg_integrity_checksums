@@ -377,20 +377,30 @@ pg_index_definition_parallel_safe(Relation idxRel)
  *
  * A relation that is not an index, or that no longer exists, counts as safe:
  * its checksum does not evaluate an index definition, or fails on its own.
+ *
+ * An index that is locked (by REINDEX, say) counts as unsafe, because its
+ * definition cannot be read.  Waiting for the lock here would let
+ * lock_timeout end a scan that strict = off lets go on without the index;
+ * see lock_scan_relations().
  */
 bool
 pg_index_oid_definition_parallel_safe(Oid indexoid)
 {
-    Relation    rel = try_relation_open(indexoid, AccessShareLock);
+    Relation    rel;
     bool        safe = true;
 
-    if (rel == NULL)
-        return true;
+    if (!ConditionalLockRelationOid(indexoid, AccessShareLock))
+        return false;
 
-    if (rel->rd_rel->relkind == RELKIND_INDEX)
-        safe = pg_index_definition_parallel_safe(rel);
+    rel = try_relation_open(indexoid, NoLock);
+    if (rel != NULL)
+    {
+        if (rel->rd_rel->relkind == RELKIND_INDEX)
+            safe = pg_index_definition_parallel_safe(rel);
+        relation_close(rel, NoLock);
+    }
 
-    relation_close(rel, AccessShareLock);
+    UnlockRelationOid(indexoid, AccessShareLock);
     return safe;
 }
 
@@ -465,6 +475,16 @@ pg_index_logical_scan_init(Oid indexoid, Snapshot snapshot,
      * instead of being misparsed.
      */
     pg_integrity_checksums_check_relation_kind(scanstate->heapRel, true, false);
+
+    /*
+     * A materialized view that is not populated cannot be read, so its
+     * indexes have no logical checksum either.
+     */
+    if (!RelationIsPopulated(scanstate->heapRel))
+    {
+        pg_index_logical_scan_end(scanstate);
+        return false;
+    }
 
     scanstate->context = AllocSetContextCreate(CurrentMemoryContext,
                                                "pg_integrity_checksums index logical",

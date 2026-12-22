@@ -207,6 +207,8 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return commandError(stderr, err)
 	}
 
+	report.AddWarnings(run.warnings)
+
 	if *sequences {
 		list, summary, err := compare.Sequences(ctx, run.source, run.target, scope)
 		if err != nil {
@@ -221,6 +223,10 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	var recheckErr error
 	if *recheck > 0 {
 		recheckErr = run.recheck(ctx, *recheck, scope, &report)
+	}
+	// Interrupted: the report would list what was not read as errors.
+	if err := ctx.Err(); err != nil {
+		return commandError(stderr, err)
 	}
 	switch *formatValue {
 	case "json":
@@ -255,6 +261,7 @@ type compareRun struct {
 	info               func(format string, args ...any) // nil with --quiet
 	wait               time.Duration                    // --wait-catchup
 	slots              []string                         // what to wait for
+	warnings           []string                         // of --preflight, for the report
 }
 
 func (c *compareRun) printf(format string, args ...any) {
@@ -305,6 +312,9 @@ func (c *compareRun) prepare(ctx context.Context, preflight bool, scope baseline
 				failed = append(failed, f.Message)
 			} else {
 				c.printf("%s: %s", f.Severity, f.Message)
+				if f.Severity == compare.SeverityWarning {
+					c.warnings = append(c.warnings, f.Message)
+				}
 			}
 		}
 		if len(failed) > 0 {

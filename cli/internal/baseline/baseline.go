@@ -62,7 +62,8 @@ const (
 	// columns instead of attnum, which a dump/restore changes for tables
 	// that had dropped columns. Version 4 leaves out NOT NULL constraints:
 	// PostgreSQL 18 stores them in pg_constraint and earlier releases do not,
-	// and the column list of the hash has them already.
+	// and the column list of the hash has them already. It also leaves out
+	// expressions; see Object.DefinitionHash.
 	SchemaHashVersion = 4
 )
 
@@ -105,8 +106,17 @@ type Object struct {
 	Status   string `json:"status"`
 	Checksum string `json:"checksum,omitempty"`
 	// SchemaHash is a SHA-256 of the portable schema definition: columns,
-	// constraints, partition key, reloptions and (for indexes) indexdef.
+	// constraints, partition key, reloptions and (for indexes) indexdef,
+	// without the text of expressions.
 	SchemaHash string `json:"schema_hash,omitempty"`
+	// DefinitionHash is a SHA-256 of the expressions of the object as the
+	// server prints them: defaults, generated columns, CHECK constraints, the
+	// partition key, an index with an expression or predicate, the query of a
+	// materialized view. Empty when it has none. PostgreSQL releases print the
+	// same expression differently (date_part() became EXTRACT, 16 dropped
+	// table names that are not needed), so it is compared only within one
+	// major version.
+	DefinitionHash string `json:"definition_hash,omitempty"`
 	// Stats is table-only change-detection data used by --changed-since.
 	Stats  *TableStats `json:"stats,omitempty"`
 	Reason string      `json:"reason,omitempty"`
@@ -287,6 +297,11 @@ func ComputeID(b *Baseline) string {
 	if err != nil {
 		return ""
 	}
+	return SHA256Hex(data)
+}
+
+// SHA256Hex returns a SHA-256 as baselines write it: "sha256:" and hex digits.
+func SHA256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
@@ -362,6 +377,9 @@ func (b *Baseline) Validate() error {
 		}
 		if o.SchemaHash != "" && !schemaHashRE.MatchString(o.SchemaHash) {
 			return fmt.Errorf("object %s: invalid schema_hash %q", o.Identity(), o.SchemaHash)
+		}
+		if o.DefinitionHash != "" && !schemaHashRE.MatchString(o.DefinitionHash) {
+			return fmt.Errorf("object %s: invalid definition_hash %q", o.Identity(), o.DefinitionHash)
 		}
 		if o.Stats != nil {
 			if o.Kind != ObjectTable {
@@ -565,20 +583,52 @@ func SchemaHashesComparable(a, b *Baseline) bool {
 // caller can tell the user that schema changes were not checked.
 func DiffBaselines(oldB, newB *Baseline) (changes []Change, summary Summary, comparable bool) {
 	comparable = SchemaHashesComparable(oldB, newB)
-	if comparable {
-		changes, summary = Diff(oldB.Objects, newB.Objects)
-		return changes, summary, true
+	oldObjects, newObjects := oldB.Objects, newB.Objects
+	if !comparable || !SameMajor(oldB, newB) {
+		oldObjects = withoutHashes(oldObjects, !comparable)
+		newObjects = withoutHashes(newObjects, !comparable)
 	}
-	changes, summary = Diff(withoutSchemaHashes(oldB.Objects), withoutSchemaHashes(newB.Objects))
-	return changes, summary, false
+	changes, summary = Diff(oldObjects, newObjects)
+	return changes, summary, comparable
 }
 
-// withoutSchemaHashes returns a copy of objects with SchemaHash cleared.
-func withoutSchemaHashes(objects []Object) []Object {
+// SameMajor reports whether two baselines are of one PostgreSQL major version.
+func SameMajor(a, b *Baseline) bool {
+	return a.PostgresVersion/10000 == b.PostgresVersion/10000
+}
+
+// UncomparedDefinitions counts the objects in both baselines whose
+// expressions DiffBaselines does not compare, because the baselines are of
+// different PostgreSQL major versions.
+func UncomparedDefinitions(oldB, newB *Baseline) int {
+	if SameMajor(oldB, newB) || !SchemaHashesComparable(oldB, newB) {
+		return 0
+	}
+	old := make(map[string]bool)
+	for _, o := range oldB.Objects {
+		if o.DefinitionHash != "" {
+			old[o.Key()] = true
+		}
+	}
+	n := 0
+	for _, o := range newB.Objects {
+		if o.DefinitionHash != "" && old[o.Key()] {
+			n++
+		}
+	}
+	return n
+}
+
+// withoutHashes returns a copy of objects with DefinitionHash and, if asked,
+// SchemaHash cleared.
+func withoutHashes(objects []Object, schema bool) []Object {
 	out := make([]Object, len(objects))
 	copy(out, objects)
 	for i := range out {
-		out[i].SchemaHash = ""
+		out[i].DefinitionHash = ""
+		if schema {
+			out[i].SchemaHash = ""
+		}
 	}
 	return out
 }

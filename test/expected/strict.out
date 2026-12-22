@@ -33,7 +33,7 @@ BEGIN
     END;
 END;
 $$;
-NOTICE:  relation "test_strict_idx" cannot be checksummed
+NOTICE:  relation "public.test_strict_idx" cannot be checksummed
 NOTICE:  The index is invalid and has no content to checksum.
 -- The default is strict.  The GUC only exists once the library is loaded, which
 -- happens on the first call into the extension.

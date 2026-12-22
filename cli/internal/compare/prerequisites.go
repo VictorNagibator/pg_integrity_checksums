@@ -37,7 +37,7 @@ type SubscriptionState struct {
 	Enabled      bool     `json:"enabled"`
 	Slot         string   `json:"slot,omitempty"`
 	Publications []string `json:"publications"`
-	NotReady     []string `json:"not_ready,omitempty" jsonschema:"tables whose initial copy is not done, with their state"`
+	NotReady     []string `json:"not_ready,omitempty" jsonschema:"tables (and sequences, PostgreSQL 19) whose initial copy is not done, with their state"`
 }
 
 // Prerequisites is the result of CheckPrerequisites.
@@ -117,6 +117,10 @@ func outOfScope(tables []pgdb.ReplicatedTable, scope baseline.Scope) bool {
 	return len(tables) > 0 && !slices.ContainsFunc(tables, func(t pgdb.ReplicatedTable) bool { return t.InScope(scope) })
 }
 
+// extensionVersionsDiffer is a warning of Run and of CheckPrerequisites, in the
+// same words so that a report of both has it once.
+const extensionVersionsDiffer = "source has extension %s, target %s.  Releases that changed checksum values (see the upgrading notes) make equal rows differ; use the same version on both sides"
+
 func checkSides(ctx context.Context, source, target *pgdb.Side, out *Prerequisites) error {
 	for _, side := range []struct {
 		db  *pgdb.Side
@@ -135,8 +139,7 @@ func checkSides(ctx context.Context, source, target *pgdb.Side, out *Prerequisit
 
 	if out.Source.ExtensionVersion != out.Target.ExtensionVersion {
 		out.add(SeverityWarning, "extension_version",
-			"source has extension %s, target %s.  Releases that changed checksum values (see the upgrading notes) make equal rows differ; use the same version on both sides",
-			out.Source.ExtensionVersion, out.Target.ExtensionVersion)
+			extensionVersionsDiffer, out.Source.ExtensionVersion, out.Target.ExtensionVersion)
 	}
 	if out.Source.ServerEncoding != out.Target.ServerEncoding {
 		out.add(SeverityError, "server_encoding",
@@ -177,7 +180,7 @@ func checkReplication(ctx context.Context, source, target *pgdb.Side, scope base
 				"subscription %s is disabled, so target does not receive changes (an apply error with disable_on_error disables it; the server log says why)", sub.Name)
 		}
 		out.addTables(scope, "subscription_tables_not_ready",
-			"subscription %s has tables whose initial copy is not done: %s", sub.Name, sub.NotReady())
+			"subscription %s has relations whose initial copy is not done: %s", sub.Name, sub.NotReady())
 		for _, p := range sub.Publications {
 			if !seen[p] {
 				seen[p] = true
@@ -185,7 +188,9 @@ func checkReplication(ctx context.Context, source, target *pgdb.Side, scope base
 			}
 		}
 	}
-	out.add(SeverityInfo, "sequences", "logical replication does not copy sequences: a comparison of sequences reports them as different unless they are synchronized")
+	out.add(SeverityInfo, "sequences",
+		"logical replication does not keep sequences up to date: a comparison of sequences reports them as different unless they are synchronized "+
+			"(on PostgreSQL 19 and later with a publication FOR ALL SEQUENCES and ALTER SUBSCRIPTION ... REFRESH SEQUENCES)")
 
 	var pubs []pgdb.Publication
 	if err := source.Guard(ctx, func() (err error) {

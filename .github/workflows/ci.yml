@@ -374,8 +374,9 @@ jobs:
   # Windows - PostgreSQL 12, 16 and 19; 12 - 19 in nightly and manual runs.
   # The official PostgreSQL binaries are built with MSVC and do not ship PGXS,
   # so PostgreSQL is compiled from source with MinGW-w64 inside MSYS2 (the same
-  # way MSYS2 packages PostgreSQL). The resulting install is cached between runs,
-  # so only the first run pays the compilation cost.
+  # way MSYS2 packages PostgreSQL), in its UCRT64 environment. The resulting
+  # install is cached between runs, so only the first run pays the compilation
+  # cost.
   # TAP tests are driven by the MSYS Perl (osname=msys), which is already
   # supported by PostgreSQL's test framework.
   windows:
@@ -401,7 +402,7 @@ jobs:
       - name: Setup MSYS2 with MinGW-w64 toolchain and both Perl runtimes
         uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
             git
@@ -412,8 +413,8 @@ jobs:
             flex
             diffutils
             perl
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-perl
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-perl
 
       # The TAP tests are driven by the MSYS (not MinGW) Perl: it reports
       # osname=msys, so IPC::Run uses its Unix code path and Win32API::File is
@@ -474,9 +475,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: pg-${{ matrix.pg_version }}
-          key: ${{ runner.os }}-pg-${{ matrix.pg_version }}-${{ steps.pgref.outputs.ref }}-v2
+          key: ${{ runner.os }}-ucrt64-pg-${{ matrix.pg_version }}-${{ steps.pgref.outputs.ref }}
           restore-keys: |
-            ${{ runner.os }}-pg-${{ matrix.pg_version }}-
+            ${{ runner.os }}-ucrt64-pg-${{ matrix.pg_version }}-
 
       - name: Build PostgreSQL ${{ matrix.pg_version }} from source
         if: steps.pg-cache.outputs.cache-hit != 'true'

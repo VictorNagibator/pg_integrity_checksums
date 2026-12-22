@@ -9,11 +9,17 @@ Unreleased
       versions, encodings and the replication state first.  These were only
       in the mcp command.  --slot names the slots to wait for when the
       target also subscribes to another publisher.
+    - compare --preflight, the mcp tools and the documentation say how to
+      synchronize sequences on PostgreSQL 19.  They said that logical
+      replication never copies them.
     - Change: check_prerequisites of the mcp command reports what concerns
       only tables outside the configured scope as a warning, not an error.
     - Feature: compare --sequences compares sequences too.
     - Feature: verify and compare --metrics-file FILE.prom write the result as
       Prometheus metrics for the textfile collector of node_exporter.
+    - Feature: the JSON report of compare has the warnings (extension
+      versions or primary keys that differ, findings of --preflight).  They
+      only went to stderr, and nowhere with --quiet.
     - Feature: compare --format junit.  A profile with format: junit now
       applies to compare, which ignored it and wrote text.
     - Feature: the GitHub action runs compare too (command: compare), takes
@@ -26,10 +32,20 @@ Unreleased
       not signed, was changed or was signed with another key.  Without a
       key nothing changes, except that a signed baseline gives a warning
       and update does not replace it.
+    - Fix: Ctrl-C ends the running query on the server too.  The program
+      exited before it had sent the cancel request, and the server went on
+      with the scan, for hours on a large table.  SIGTERM (timeout, a stopped
+      container or CI job) now does the same as Ctrl-C; a second signal ends
+      the program at once.  An interrupted compare writes no report: it
+      listed the remaining tables as errors.
     - Fix: a malformed glob in a filter (--exclude-table 'app.[secret') is
       an error.  It used to match nothing, silently: an excluded table was
       captured, and an included one left out.  config validate checks the
       patterns of the profiles too.
+    - Fix: * and ? in a filter match a slash.  They did not, silently: with
+      --table 'app.*' a table named "a/b" was neither captured nor verified,
+      and --exclude-table did not exclude it.  verify reports such a table as
+      new when the filters of an existing baseline now match it.
     - Fix: capture fails when --table matches no table or --schema matches no
       schema.  It wrote an empty baseline and exited with 0, and verify then
       passed forever without checking anything.  verify and update refuse
@@ -38,6 +54,9 @@ Unreleased
       captures an empty baseline.
     - Fix: an unknown key in the config file is an error.  A misspelled key
       was ignored, also by config validate.
+    - Fix: the PowerShell completion knows init and config, the bash one
+      --hash, --no-indexes, --no-sequences, --verbose and --force, and
+      diff --help names --output, --key-file and the junit format.
     - Fix: config show selects the profile named by PGICS_PROFILE, as the
       other commands do.
     - Security: config show masks passwords it used to print: the password
@@ -62,6 +81,13 @@ Unreleased
       4).  Schema changes are not compared against baselines of earlier CLI
       versions, with a warning; data changes are.  Refresh them with
       update --yes.
+    - Fix: verify --allow-version-mismatch and diff reported schema_changed
+      for unchanged objects with expressions (defaults, CHECK constraints,
+      partition keys, indexes, materialized views) when the PostgreSQL major
+      versions differ: releases print the same expression differently.  The
+      hash of the expressions is now a field of its own (definition_hash),
+      compared only within one major version; across versions there is a
+      warning, and only an added or dropped expression is reported.
     - Fix: baseline_id no longer depends on the statistics counters, so two
       captures of the same data have the same ID.  The IDs of new baselines
       differ from those of earlier CLI versions.

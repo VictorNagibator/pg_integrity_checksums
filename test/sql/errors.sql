@@ -27,6 +27,21 @@ SELECT pg_table_logical_checksum('test_errors_mv'::regclass) IS NOT NULL
        pg_table_physical_checksum('test_errors_mv'::regclass, false) IS NOT NULL
        AS matview_physical;
 
+-- One that is not populated cannot be read, so it has no logical checksum and
+-- is not part of a database checksum, not even of a strict one.
+SELECT pg_table_logical_checksum('test_errors_mv'::regclass) AS populated \gset
+CREATE INDEX test_errors_mv_idx ON test_errors_mv (id);
+REFRESH MATERIALIZED VIEW test_errors_mv WITH NO DATA;
+SELECT pg_table_logical_checksum('test_errors_mv'::regclass) IS NULL AS fnv32_null,
+       pg_table_logical_checksum('test_errors_mv'::regclass, 'fnv64') IS NULL AS fnv64_null,
+       pg_table_columns_checksum('test_errors_mv'::regclass, ARRAY['id']) IS NULL AS columns_null,
+       pg_index_logical_checksum('test_errors_mv_idx'::regclass) IS NULL AS index_null;
+SELECT count(*) AS database_rows
+FROM pg_database_logical_checksums(relations => ARRAY['test_errors_mv'::regclass, 'test_errors_mv_idx'::regclass]);
+REFRESH MATERIALIZED VIEW test_errors_mv;
+SELECT pg_table_logical_checksum('test_errors_mv'::regclass) = :populated
+       AS same_after_refresh;
+
 -- A sequence and an index have storage, so page checksums are valid.
 CREATE SEQUENCE test_errors_seq;
 SELECT nextval('test_errors_seq');

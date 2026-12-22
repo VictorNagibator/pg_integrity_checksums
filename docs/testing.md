@@ -242,7 +242,7 @@ of the pinned release or of the build scripts makes a new one.
 
 | Workflow | When | What |
 |---|---|---|
-| CI | PRs, `main`, nightly | Regression and TAP tests on Linux x86_64 and arm64, macOS arm64, Windows x64 (MinGW), FreeBSD amd64 and (nightly) arm64 |
+| CI | PRs, `main`, nightly | Regression and TAP tests on Linux x86_64 and arm64, macOS arm64, Windows x64 (MinGW-w64, UCRT), FreeBSD amd64 and (nightly) arm64 |
 | Quality | PRs, `main`, nightly | Coverage (regression tests, uploaded to Codecov) and an ASAN/UBSAN build running every regression test except `parallel` |
 | Golden values | PRs | `scripts/golden.sh` against the target branch on PostgreSQL 12 and 19: fails when a checksum value changes, unless the PR is labelled `changes-values` |
 | CodeQL | every PR and `main` push, weekly | Static analysis of the C and Go sources |
@@ -257,6 +257,7 @@ of the pinned release or of the build scripts makes a new one.
 | Scorecard | `main`, weekly | OpenSSF Scorecard supply-chain checks, results in code scanning |
 | CLI | PRs, `main`, weekly | Go unit tests, `-race`, `go vet`, build, Codecov upload; `gofmt`, `staticcheck` and `govulncheck` |
 | CLI Integration | PRs, `main`, nightly | CLI against a real server for each PostgreSQL version, plus the composite action |
+| Rerun without runner | After a nightly run | Runs the jobs that GitHub had no runner for again, once |
 | CLI Docker | PRs, `main` | Builds and smoke-tests the CLI image |
 | Docker images | PRs (smoke test), `v*` tags | PostgreSQL 12–19 images with the extension, pushed to GHCR on a tag |
 | Release | `v*` tags | Extension release: GitHub Release and PGXN upload |

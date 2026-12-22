@@ -207,7 +207,7 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return commandError(stderr, err)
 	}
 
-	report.Warnings = append(run.warnings, report.Warnings...)
+	report.AddWarnings(run.warnings)
 
 	if *sequences {
 		list, summary, err := compare.Sequences(ctx, run.source, run.target, scope)
@@ -308,7 +308,7 @@ func (c *compareRun) prepare(ctx context.Context, preflight bool, scope baseline
 				failed = append(failed, f.Message)
 			} else {
 				c.printf("%s: %s", f.Severity, f.Message)
-				if reportedByPreflightOnly(f) {
+				if f.Severity == compare.SeverityWarning {
 					c.warnings = append(c.warnings, f.Message)
 				}
 			}
@@ -327,12 +327,6 @@ func (c *compareRun) prepare(ctx context.Context, preflight bool, scope baseline
 		}
 	}
 	return c.waitForCatchup(ctx)
-}
-
-// reportedByPreflightOnly reports whether f is a warning that compare.Run does
-// not give itself: it warns about the extension versions too.
-func reportedByPreflightOnly(f compare.Finding) bool {
-	return f.Severity == compare.SeverityWarning && f.Check != "extension_version"
 }
 
 // waitForCatchup closes the snapshots and waits for the replica.

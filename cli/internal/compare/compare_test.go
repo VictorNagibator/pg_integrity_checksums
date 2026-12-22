@@ -41,6 +41,15 @@ func TestHasDifferences(t *testing.T) {
 	}
 }
 
+// --preflight finds some of what Run warns about too; a report has it once.
+func TestAddWarnings(t *testing.T) {
+	r := Report{Warnings: []string{"a", "b"}}
+	r.AddWarnings([]string{"b", "c"})
+	if got := strings.Join(r.Warnings, ","); got != "a,b,c" {
+		t.Errorf("warnings = %s", got)
+	}
+}
+
 // The JSON report has the warnings, which --quiet hides on stderr, and no
 // empty field without them.
 func TestReportJSONWarnings(t *testing.T) {

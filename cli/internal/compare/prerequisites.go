@@ -117,6 +117,10 @@ func outOfScope(tables []pgdb.ReplicatedTable, scope baseline.Scope) bool {
 	return len(tables) > 0 && !slices.ContainsFunc(tables, func(t pgdb.ReplicatedTable) bool { return t.InScope(scope) })
 }
 
+// extensionVersionsDiffer is a warning of Run and of CheckPrerequisites, in the
+// same words so that a report of both has it once.
+const extensionVersionsDiffer = "source has extension %s, target %s.  Releases that changed checksum values (see the upgrading notes) make equal rows differ; use the same version on both sides"
+
 func checkSides(ctx context.Context, source, target *pgdb.Side, out *Prerequisites) error {
 	for _, side := range []struct {
 		db  *pgdb.Side
@@ -135,8 +139,7 @@ func checkSides(ctx context.Context, source, target *pgdb.Side, out *Prerequisit
 
 	if out.Source.ExtensionVersion != out.Target.ExtensionVersion {
 		out.add(SeverityWarning, "extension_version",
-			"source has extension %s, target %s.  Releases that changed checksum values (see the upgrading notes) make equal rows differ; use the same version on both sides",
-			out.Source.ExtensionVersion, out.Target.ExtensionVersion)
+			extensionVersionsDiffer, out.Source.ExtensionVersion, out.Target.ExtensionVersion)
 	}
 	if out.Source.ServerEncoding != out.Target.ServerEncoding {
 		out.add(SeverityError, "server_encoding",

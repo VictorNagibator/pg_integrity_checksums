@@ -3,6 +3,8 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,6 +96,44 @@ func TestCompletionOutputs(t *testing.T) {
 		code, out, errOut := runCLI("completion", shell)
 		if code != 0 || strings.TrimSpace(out) == "" {
 			t.Fatalf("completion %s: code=%d out=%q err=%s", shell, code, out, errOut)
+		}
+		for _, command := range helpCommands() {
+			if !regexp.MustCompile(`\b` + command + `\b`).MatchString(out) {
+				t.Errorf("completion %s does not know the command %s", shell, command)
+			}
+		}
+	}
+}
+
+// helpCommands returns the commands that the help lists.
+func helpCommands() []string {
+	_, help, _ := runCLI("help")
+	var commands []string
+	for _, m := range regexp.MustCompile(`(?m)^  pg_integrity_checksums ([a-z]+)`).FindAllStringSubmatch(help, -1) {
+		commands = append(commands, m[1])
+	}
+	return commands
+}
+
+// TestCompletionFlags compares the flags in the bash script with the help of
+// every command.
+func TestCompletionFlags(t *testing.T) {
+	_, script, _ := runCLI("completion", "bash")
+	known := strings.Fields(script)
+	flagRE := regexp.MustCompile(`(?m)(?:^  -|--)([a-z][a-z-]*)`)
+	for _, command := range helpCommands() {
+		if command == "version" || command == "completion" || command == "config" {
+			continue // no flags, or only those of a subcommand
+		}
+		_, _, help := runCLI(command, "--help")
+		flags := flagRE.FindAllStringSubmatch(help, -1)
+		if len(flags) == 0 {
+			t.Errorf("no flags in the help of %s: %s", command, help)
+		}
+		for _, f := range flags {
+			if !slices.ContainsFunc(known, func(w string) bool { return strings.Trim(w, `"`) == "--"+f[1] }) {
+				t.Errorf("bash completion does not know --%s of %s", f[1], command)
+			}
 		}
 	}
 }

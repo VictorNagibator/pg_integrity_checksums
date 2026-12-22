@@ -1001,7 +1001,9 @@ func reusableObject(c Candidate, current baseline.Object, prior map[string]basel
 // columns, because attnum (which counts dropped columns) changes after a
 // dump/restore; see baseline.SchemaHashVersion.
 //
-// The definition hash is that of the query of a materialized view, else empty.
+// Expressions are not in the schema hash, because PostgreSQL releases print
+// the same one differently: only that there is one. Their text is in the
+// definition hash, which is empty for an object without expressions.
 func schemaHash(ctx context.Context, tx *sql.Tx, c Candidate) (objectHashes, error) {
 	var spec string
 	var definition sql.NullString
@@ -1009,29 +1011,50 @@ func schemaHash(ctx context.Context, tx *sql.Tx, c Candidate) (objectHashes, err
 	case baseline.ObjectTable:
 		query := "SELECT c.relkind::text || '|' || c.relpersistence::text || '|' || " +
 			"COALESCE(array_to_string(c.reloptions, ','), '') || '|' || " +
-			"COALESCE(pg_get_partkeydef(c.oid), '') || '|' || " +
-			"COALESCE((SELECT string_agg(a.ord::text || ':' || quote_ident(a.attname) || ':' || " +
+			"COALESCE(CASE WHEN p.partexprs IS NULL THEN pg_get_partkeydef(c.oid) " +
+			"ELSE p.partstrat::text || ' (expression)' END, '') || '|' || " +
+			"COALESCE(cols.spec, '') || '|' || COALESCE(cons.spec, ''), " +
+			"NULLIF(concat_ws(' | ', " +
+			"CASE WHEN p.partexprs IS NOT NULL THEN 'PARTITION BY ' || pg_get_partkeydef(c.oid) END, " +
+			"cols.definition, cons.definition, " +
+			"CASE WHEN c.relkind = 'm' THEN 'AS ' || pg_get_viewdef(c.oid, true) END), '') " +
+			"FROM pg_class c LEFT JOIN pg_partitioned_table p ON p.partrelid = c.oid " +
+			"CROSS JOIN LATERAL (SELECT " +
+			"string_agg(a.ord::text || ':' || quote_ident(a.attname) || ':' || " +
 			"format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull::text || ':' || " +
 			"a.attidentity::text || ':' || a.attgenerated::text || ':' || " +
-			"COALESCE(coll.collname, '') || ':' || " +
-			"COALESCE(pg_get_expr(d.adbin, d.adrelid), ''), ' | ' ORDER BY a.ord) " +
+			"COALESCE(coll.collname, '') || ':' || (d.oid IS NOT NULL)::text, ' | ' ORDER BY a.ord) AS spec, " +
+			"string_agg('DEFAULT ' || a.ord::text || ':' || pg_get_expr(d.adbin, d.adrelid), ' | ' ORDER BY a.ord) AS definition " +
 			"FROM (SELECT x.*, row_number() OVER (ORDER BY x.attnum) AS ord FROM pg_attribute x " +
-			"WHERE x.attrelid = c.oid AND x.attnum > 0 AND NOT x.attisdropped) a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum " +
-			"LEFT JOIN pg_collation coll ON coll.oid = a.attcollation " +
-			"), '') || '|' || " +
-			"COALESCE((SELECT string_agg(pg_get_constraintdef(con.oid, true), ' | ' ORDER BY con.conname) " +
-			"FROM pg_constraint con WHERE con.conrelid = c.oid AND con.contype <> 'n'), '')" +
-			", CASE WHEN c.relkind = 'm' THEN pg_get_viewdef(c.oid, true) END" +
-			" FROM pg_class c WHERE c.oid = $1"
+			"WHERE x.attrelid = c.oid AND x.attnum > 0 AND NOT x.attisdropped) a " +
+			"LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum " +
+			"LEFT JOIN pg_collation coll ON coll.oid = a.attcollation) cols " +
+			// Only CHECK, and EXCLUDE by its index, can have expressions.
+			"CROSS JOIN LATERAL (SELECT " +
+			"string_agg(CASE WHEN k.expr THEN k.contype::text || ':' || k.convalidated::text || ':' || k.connoinherit::text " +
+			"ELSE k.def END, ' | ' ORDER BY k.conname) AS spec, " +
+			"string_agg(CASE WHEN k.expr THEN k.def END, ' | ' ORDER BY k.conname) AS definition " +
+			"FROM (SELECT con.*, pg_get_constraintdef(con.oid, true) AS def, " +
+			"con.contype = 'c' OR EXISTS (SELECT 1 FROM pg_index i WHERE i.indexrelid = con.conindid " +
+			"AND (i.indexprs IS NOT NULL OR i.indpred IS NOT NULL)) AS expr " +
+			"FROM pg_constraint con WHERE con.conrelid = c.oid AND con.contype <> 'n') k) cons " +
+			"WHERE c.oid = $1"
 		if err := tx.QueryRowContext(ctx, query, c.OID).Scan(&spec, &definition); err != nil {
 			return objectHashes{}, err
 		}
 	case baseline.ObjectIndex:
-		query := "SELECT pg_get_indexdef(c.oid) || '|' || am.amname || '|' || " +
-			"COALESCE(array_to_string(c.reloptions, ','), '') " +
+		query := "SELECT CASE WHEN e.expr THEN i.indisunique::text || ':' || i.indnkeyatts::text || ':' || " +
+			"(i.indpred IS NOT NULL)::text || ':' || " +
+			"(SELECT string_agg(CASE WHEN i.indkey[k - 1] = 0 THEN '(expression)' " +
+			"ELSE pg_get_indexdef(c.oid, k, false) END, ',' ORDER BY k) FROM generate_series(1, i.indnatts::int) k) " +
+			"ELSE pg_get_indexdef(c.oid) END || '|' || am.amname || '|' || " +
+			"COALESCE(array_to_string(c.reloptions, ','), ''), " +
+			"CASE WHEN e.expr THEN pg_get_indexdef(c.oid) END " +
 			"FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid " +
-			"JOIN pg_am am ON am.oid = c.relam WHERE c.oid = $1"
-		if err := tx.QueryRowContext(ctx, query, c.OID).Scan(&spec); err != nil {
+			"JOIN pg_am am ON am.oid = c.relam " +
+			"CROSS JOIN LATERAL (SELECT i.indexprs IS NOT NULL OR i.indpred IS NOT NULL AS expr) e " +
+			"WHERE c.oid = $1"
+		if err := tx.QueryRowContext(ctx, query, c.OID).Scan(&spec, &definition); err != nil {
 			return objectHashes{}, err
 		}
 	case baseline.ObjectSequence:

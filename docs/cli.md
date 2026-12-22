@@ -840,10 +840,15 @@ Rules:
   creation order).  Hashes of different versions are not compared: verify and
   diff then report data changes only and print a warning; `update --yes`
   re-captures the baseline with current hashes.
-- `definition_hash` is a SHA-256 of the query of a materialized view.  Verify
-  and diff report a different one as `schema_changed` too, but only between
-  baselines of the same PostgreSQL major version: releases print the same
-  query differently.  Across versions they print a warning instead.
+- `definition_hash` is a SHA-256 of the expressions of the object: defaults,
+  generated columns, `CHECK` constraints, the partition key, an index with an
+  expression or a predicate, the query of a materialized view.  It is absent
+  when there are none.  Verify and diff report a different one as
+  `schema_changed` too, but only between baselines of the same PostgreSQL
+  major version: releases print the same expression differently.  Across
+  versions they print a warning instead.  `schema_hash` records which columns
+  have a default and how many `CHECK` constraints there are, so adding or
+  dropping one is reported across versions too.
 - `stats` is table-only change-detection data from `pg_stat_all_tables` plus
   `relfilenode`; it is used only by `--changed-since`.
 - Objects are sorted by `kind`, `schema`, `name`.

@@ -172,7 +172,7 @@
           "pattern": "^sha256:[0-9a-f]{64}$"
         },
         "definition_hash": {
-          "description": "SHA-256 of a materialized view's query; comparable within one PostgreSQL major version.",
+          "description": "SHA-256 of the object's expressions (defaults, CHECK constraints, partition key, index expressions and predicate, view query); absent without any; comparable within one PostgreSQL major version.",
           "type": "string",
           "pattern": "^sha256:[0-9a-f]{64}$"
         },

@@ -216,7 +216,7 @@ func TestDefinitionHash(t *testing.T) {
 	schemaHash := "sha256:" + strings.Repeat("a", 64)
 	mk := func(pgVersion int, definition string) *Baseline {
 		b := New("0.1.0", KindLogical, "2.1.0", pgVersion, "app", testScope(), []Object{{
-			Kind: ObjectTable, Schema: "public", Name: "mv", Status: StatusOK, Checksum: "1",
+			Kind: ObjectTable, Schema: "public", Name: "t", Status: StatusOK, Checksum: "1",
 			SchemaHash: schemaHash, DefinitionHash: definition,
 		}})
 		b.SchemaHashVersion = SchemaHashVersion
@@ -235,7 +235,7 @@ func TestDefinitionHash(t *testing.T) {
 		{"same", mk(160001, one), mk(160009, one), 0, 0},
 		{"changed", mk(160001, one), mk(160009, two), 1, 0},
 		{"other major", mk(120001, one), mk(190000, two), 0, 1},
-		{"not a materialized view", mk(120001, ""), mk(190000, ""), 0, 0},
+		{"no expressions", mk(120001, ""), mk(190000, ""), 0, 0},
 	} {
 		_, summary, comparable := DiffBaselines(tc.old, tc.new)
 		if !comparable || summary.SchemaChanged != tc.changed || summary.OK != 1-tc.changed {

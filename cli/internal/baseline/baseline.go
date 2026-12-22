@@ -63,7 +63,7 @@ const (
 	// that had dropped columns. Version 4 leaves out NOT NULL constraints:
 	// PostgreSQL 18 stores them in pg_constraint and earlier releases do not,
 	// and the column list of the hash has them already. It also leaves out
-	// the query of a materialized view; see Object.DefinitionHash.
+	// expressions; see Object.DefinitionHash.
 	SchemaHashVersion = 4
 )
 
@@ -106,12 +106,16 @@ type Object struct {
 	Status   string `json:"status"`
 	Checksum string `json:"checksum,omitempty"`
 	// SchemaHash is a SHA-256 of the portable schema definition: columns,
-	// constraints, partition key, reloptions and (for indexes) indexdef.
+	// constraints, partition key, reloptions and (for indexes) indexdef,
+	// without the text of expressions.
 	SchemaHash string `json:"schema_hash,omitempty"`
-	// DefinitionHash is a SHA-256 of the query of a materialized view as the
-	// server prints it. PostgreSQL releases print the same query differently
-	// (16 dropped table names that are not needed), so it is compared only
-	// within one major version.
+	// DefinitionHash is a SHA-256 of the expressions of the object as the
+	// server prints them: defaults, generated columns, CHECK constraints, the
+	// partition key, an index with an expression or predicate, the query of a
+	// materialized view. Empty when it has none. PostgreSQL releases print the
+	// same expression differently (date_part() became EXTRACT, 16 dropped
+	// table names that are not needed), so it is compared only within one
+	// major version.
 	DefinitionHash string `json:"definition_hash,omitempty"`
 	// Stats is table-only change-detection data used by --changed-since.
 	Stats  *TableStats `json:"stats,omitempty"`
@@ -593,8 +597,8 @@ func SameMajor(a, b *Baseline) bool {
 	return a.PostgresVersion/10000 == b.PostgresVersion/10000
 }
 
-// UncomparedDefinitions counts the materialized views in both baselines whose
-// queries DiffBaselines does not compare, because the baselines are of
+// UncomparedDefinitions counts the objects in both baselines whose
+// expressions DiffBaselines does not compare, because the baselines are of
 // different PostgreSQL major versions.
 func UncomparedDefinitions(oldB, newB *Baseline) int {
 	if SameMajor(oldB, newB) || !SchemaHashesComparable(oldB, newB) {

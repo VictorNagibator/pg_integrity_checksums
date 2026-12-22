@@ -63,10 +63,12 @@ Unreleased
       versions, with a warning; data changes are.  Refresh them with
       update --yes.
     - Fix: verify --allow-version-mismatch and diff reported schema_changed
-      for a materialized view when the PostgreSQL major versions differ:
-      releases print the same query differently.  The hash of the query is
-      now a field of its own (definition_hash), compared only within one
-      major version; across versions there is a warning.
+      for unchanged objects with expressions (defaults, CHECK constraints,
+      partition keys, indexes, materialized views) when the PostgreSQL major
+      versions differ: releases print the same expression differently.  The
+      hash of the expressions is now a field of its own (definition_hash),
+      compared only within one major version; across versions there is a
+      warning, and only an added or dropped expression is reported.
     - Fix: baseline_id no longer depends on the statistics counters, so two
       captures of the same data have the same ID.  The IDs of new baselines
       differ from those of earlier CLI versions.

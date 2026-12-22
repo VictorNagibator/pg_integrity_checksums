@@ -126,10 +126,10 @@ func TestReusableObject(t *testing.T) {
 		t.Fatalf("index should be reusable: %#v %v", reused, ok)
 	}
 
-	// The query of a materialized view is only in the hash of the view.
+	// The expressions of a table are only in the hash of the table.
 	hashes[tableKey] = objectHashes{schema: hash, definition: hash}
 	if _, ok := reusableObject(idx, idxCurrent, prior, hashes, statsByKey); ok {
-		t.Fatal("a changed view query must prevent reuse of its index")
+		t.Fatal("a changed expression of the table must prevent reuse of its index")
 	}
 }
 

@@ -14,6 +14,9 @@ Unreleased
     - Feature: compare --sequences compares sequences too.
     - Feature: verify and compare --metrics-file FILE.prom write the result as
       Prometheus metrics for the textfile collector of node_exporter.
+    - Feature: the JSON report of compare has the warnings (extension
+      versions or primary keys that differ, findings of --preflight).  They only went to stderr, and
+      nowhere with --quiet.
     - Feature: compare --format junit.  A profile with format: junit now
       applies to compare, which ignored it and wrote text.
     - Feature: the GitHub action runs compare too (command: compare), takes

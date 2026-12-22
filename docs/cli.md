@@ -400,7 +400,9 @@ pg_integrity_checksums compare --source "$PRIMARY_URL" --target "$REPLICA_URL" \
   apply to both connections.
 
 `--format` accepts `text`, `json` or `junit` (one test case per table and
-compared sequence); `--show-ok` lists equal tables in the text report, and
+compared sequence); the JSON report also has the `warnings` that go to stderr,
+such as different extension versions.  `--show-ok` lists equal tables in the
+text report, and
 `--metrics-file` also writes [Prometheus metrics](#prometheus-metrics).  Exit
 code is `1` when anything differs (including tables only on one side, schema
 differences, sequences and per-table errors) unless `--no-fail` is

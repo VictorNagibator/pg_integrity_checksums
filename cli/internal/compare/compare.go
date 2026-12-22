@@ -112,9 +112,8 @@ type Report struct {
 	// Sequences.
 	Sequences       []Sequence       `json:"sequences,omitempty"`
 	SequenceSummary *SequenceSummary `json:"sequence_summary,omitempty"`
-	// Warnings are the messages also passed to Options.Warn.  They are not
-	// part of the JSON report.
-	Warnings []string `json:"-"`
+	// Warnings are the messages also passed to Options.Warn.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // HasDifferences reports whether a table or a compared sequence differs.

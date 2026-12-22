@@ -30,6 +30,10 @@ Unreleased
       an error.  It used to match nothing, silently: an excluded table was
       captured, and an included one left out.  config validate checks the
       patterns of the profiles too.
+    - Fix: * and ? in a filter match a slash.  They did not, silently: with
+      --table 'app.*' a table named "a/b" was neither captured nor verified,
+      and --exclude-table did not exclude it.  verify reports such a table as
+      new when the filters of an existing baseline now match it.
     - Fix: capture fails when --table matches no table or --schema matches no
       schema.  It wrote an empty baseline and exited with 0, and verify then
       passed forever without checking anything.  verify and update refuse

@@ -248,7 +248,8 @@ without checking anything.  An empty database, or an existing schema without
 tables, is captured as an empty baseline, and objects created there later are
 reported as new.  `verify` and `update` apply the same rule to a baseline
 without objects, and `compare` fails when its filters match no table on either
-side.  A malformed glob (`app.[x`) is an error in every command.
+side.  A malformed glob (`app.[x`) is an error in every command.  `*` and `?`
+match any character, also `/`.
 
 `--kind physical` is opt-in.  A physical baseline is tied to one cluster;
 it records `system_identifier` and cannot be used against another cluster.

@@ -784,12 +784,20 @@ func isAlwaysExcludedSchema(s string) bool {
 		strings.HasPrefix(s, "pg_toast_temp_")
 }
 
-// ValidatePatterns rejects malformed glob patterns. path.Match reports them
+// matchGlob is path.Match without its rule that wildcards do not match a
+// slash: a name such as "a/b" is not a path. The slash is replaced by NUL,
+// which no PostgreSQL name contains.
+func matchGlob(pattern, name string) (bool, error) {
+	return path.Match(strings.ReplaceAll(pattern, "/", "\x00"),
+		strings.ReplaceAll(name, "/", "\x00"))
+}
+
+// ValidatePatterns rejects malformed glob patterns. matchGlob reports them
 // only as an error of every comparison, which the filters below cannot return:
 // a malformed --exclude-table would silently exclude nothing.
 func ValidatePatterns(option string, patterns []string) error {
 	for _, pattern := range patterns {
-		if _, err := path.Match(pattern, ""); err != nil {
+		if _, err := matchGlob(pattern, ""); err != nil {
 			return fmt.Errorf("%s: malformed pattern %q", option, pattern)
 		}
 	}
@@ -815,7 +823,7 @@ func ValidateScope(scope baseline.Scope) error {
 // matchesSchema applies shell-style glob patterns such as app_*.
 func matchesSchema(patterns []string, schema string) bool {
 	for _, pattern := range patterns {
-		if ok, _ := path.Match(pattern, schema); ok {
+		if ok, _ := matchGlob(pattern, schema); ok {
 			return true
 		}
 	}
@@ -833,7 +841,7 @@ func MatchesTable(patterns []string, schema, table string) bool {
 		if !strings.Contains(pattern, ".") {
 			target = table
 		}
-		if ok, _ := path.Match(pattern, target); ok {
+		if ok, _ := matchGlob(pattern, target); ok {
 			return true
 		}
 	}

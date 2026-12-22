@@ -41,8 +41,8 @@ Unreleased
     - Fix: with strict = off, a relation that cannot be locked (lock_timeout,
       a deadlock) is skipped with a warning or reported as an error row,
       like any other relation that fails.  It aborted the whole database
-      scan.  On PostgreSQL 12-16 this applies to a parallel scan only for an
-      index that is locked when the scan starts.
+      scan.  On PostgreSQL 12-16 this applies to a parallel scan only for
+      relations that are locked when the scan starts.
     - Messages about a relation that a database scan skips or fails on name
       it with its schema: skipping relation "public.orders" while computing
       database checksum.  The warning only had its OID.

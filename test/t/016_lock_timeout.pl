@@ -33,18 +33,25 @@ $locker->query_safe('BEGIN; LOCK TABLE busy IN ACCESS EXCLUSIVE MODE');
 my $set = "SET lock_timeout = '100ms'; SET pg_integrity_checksums.strict = off;";
 my $rows = 'SELECT rel_name, status FROM %s() ORDER BY rel_name COLLATE "C"';
 
+# Before PostgreSQL 17 a lock timeout in parallel mode ends the scan, so a
+# parallel scan leaves the locked relations to the leader.
 foreach my $mode ('logical', 'physical')
 {
-    my ($ret, $out, $err) = $node->psql('postgres',
-        $set . sprintf($rows, "pg_database_${mode}_checksums"));
-    is($ret, 0, "$mode scan goes on");
-    # The physical scan reads the index without locking its table, and LOCK
-    # TABLE does not lock the index.
-    my $pkey = $mode eq 'logical' ? 'error' : 'ok';
-    is($out, "busy|error\nbusy_pkey|$pkey\nfree|ok\nfree_pkey|ok",
-        "$mode scan reports the locked table only");
-    like($err, qr/skipping relation "public\.busy" .*lock timeout/s,
-        "$mode scan warns about the lock and names the table");
+    foreach my $workers (0, 2)
+    {
+        my $label = "$mode scan, workers = $workers";
+        my ($ret, $out, $err) = $node->psql('postgres',
+            $set . "SET pg_integrity_checksums.workers = $workers;"
+              . sprintf($rows, "pg_database_${mode}_checksums"));
+        is($ret, 0, "$label: goes on");
+        # The physical scan reads the index without locking its table, and LOCK
+        # TABLE does not lock the index.
+        my $pkey = $mode eq 'logical' ? 'error' : 'ok';
+        is($out, "busy|error\nbusy_pkey|$pkey\nfree|ok\nfree_pkey|ok",
+            "$label: reports the locked table only");
+        like($err, qr/skipping relation "public\.busy" .*lock timeout/s,
+            "$label: warns about the lock and names the table");
+    }
 }
 
 # No lock is left behind, and no warning about lock ownership.
@@ -59,16 +66,20 @@ unlike($err, qr/own a lock/, 'the locks belong to the caller');
 # A lock on an index alone, as REINDEX takes it.  A parallel scan looks at
 # every index before it starts its workers, and that must not wait either.
 $locker->query_safe('ROLLBACK; BEGIN; REINDEX INDEX busy_pkey');
-foreach my $workers (0, 2)
+foreach my $mode ('logical', 'physical')
 {
-    my $parallel = $set . "SET pg_integrity_checksums.workers = $workers;";
-    ($ret, $out, $err) = $node->psql('postgres',
-        $parallel . sprintf($rows, 'pg_database_logical_checksums'));
-    is($ret, 0, "workers = $workers: scan goes on without the locked index");
-    is($out, "busy|ok\nbusy_pkey|error\nfree|ok\nfree_pkey|ok",
-        "workers = $workers: only the locked index is reported");
-    like($err, qr/skipping relation "public\.busy_pkey" /,
-        "workers = $workers: the warning names the index");
+    foreach my $workers (0, 2)
+    {
+        my $label = "$mode scan, locked index, workers = $workers";
+        ($ret, $out, $err) = $node->psql('postgres',
+            $set . "SET pg_integrity_checksums.workers = $workers;"
+              . sprintf($rows, "pg_database_${mode}_checksums"));
+        is($ret, 0, "$label: goes on");
+        is($out, "busy|ok\nbusy_pkey|error\nfree|ok\nfree_pkey|ok",
+            "$label: reports the index only");
+        like($err, qr/skipping relation "public\.busy_pkey" /,
+            "$label: the warning names the index");
+    }
 }
 
 # Strict mode fails, as before.

@@ -1,6 +1,6 @@
 Revision history for pg_integrity_checksums (formerly pg_checksums)
 
-Unreleased
+2.11.0  2026-12-23
 
     - pg_integrity_checksums.max_read_rate limits how fast scans read from
       storage, for example '50MB' per second.  It covers TOAST values, page

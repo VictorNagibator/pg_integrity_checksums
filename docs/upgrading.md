@@ -36,11 +36,11 @@ contains do not change.  Releases not listed here kept every value.
 
 | Release | Values that change | What to do |
 |---|---|---|
-| Unreleased | Logical checksums of tables with virtual generated columns (PostgreSQL 18+), which were hashed as NULL | Recompute logical checksums of such tables; re-capture their baselines |
-| Unreleased | `pg_database_physical_checksum` with `include_toast = true` and `include_system = false`: the TOAST relations of system tables are no longer included.  Per-relation checksums do not change | Recompute stored values of such calls |
-| Unreleased | Logical checksums of rows with a geometric value (`point`, `lseg`, `box`, `line`, `path`, `polygon`, `circle`) that holds `-0`, or a NaN other than the one `'NaN'` gives | Recompute logical checksums of tables with such values |
-| Unreleased | Logical checksum of a materialized view that is not populated (`WITH NO DATA`), and of its indexes: NULL instead of the checksum of an empty table.  `pg_database_logical_checksum` leaves them out, so its value changes in a database that has one | Recompute stored values of such databases |
-| Unreleased | Logical checksums of tables with a `regdatabase` column (PostgreSQL 19) | Recompute logical checksums of such tables |
+| 2.11.0 | Logical checksums of tables with virtual generated columns (PostgreSQL 18+), which were hashed as NULL | Recompute logical checksums of such tables; re-capture their baselines |
+| 2.11.0 | `pg_database_physical_checksum` with `include_toast = true` and `include_system = false`: the TOAST relations of system tables are no longer included.  Per-relation checksums do not change | Recompute stored values of such calls |
+| 2.11.0 | Logical checksums of rows with a geometric value (`point`, `lseg`, `box`, `line`, `path`, `polygon`, `circle`) that holds `-0`, or a NaN other than the one `'NaN'` gives | Recompute logical checksums of tables with such values |
+| 2.11.0 | Logical checksum of a materialized view that is not populated (`WITH NO DATA`), and of its indexes: NULL instead of the checksum of an empty table.  `pg_database_logical_checksum` leaves them out, so its value changes in a database that has one | Recompute stored values of such databases |
+| 2.11.0 | Logical checksums of tables with a `regdatabase` column (PostgreSQL 19) | Recompute logical checksums of such tables |
 | 2.10.0 | Logical checksums computed with `fnv64` or `xxh3` of anything that contains a NULL (cells, rows, tables, indexes with nullable keys, databases, bucket/row/block checksums), at the top level or inside arrays, composites and ranges; CLI v2 baselines of such tables.  `fnv32` and `crc32c` values and physical checksums do not change | Re-capture v2 baselines and recompute stored 64-bit logical checksums |
 | 2.9.2 | Logical checksums of `xml` values in databases whose encoding is neither UTF8 nor SQL_ASCII, when computed by a session whose `client_encoding` equals the server encoding | Recompute logical checksums of `xml` columns in such databases |
 | 2.9.2 | Physical checksums of BRIN indexes, of indexes upgraded with `pg_upgrade` from PostgreSQL 10 or older, and the database physical checksums that include them: the BRIN range map and pre-11 metapages are now hashed instead of cleared as unused space | Re-capture physical baselines |
@@ -58,7 +58,7 @@ The complete history is in
 [Changes](https://github.com/VictorNagibator/pg_integrity_checksums/blob/main/Changes).
 These notes cover what to check when upgrading.
 
-### Unreleased (2.11.0)
+### 2.11.0
 
 - **Checksums of chosen columns.**  `pg_table_columns_checksum` is new, and
   `pg_table_bucket_checksums` and `pg_table_row_checksums` take an optional
@@ -67,6 +67,24 @@ These notes cover what to check when upgrading.
   depends on them makes the update fail; drop it first and re-create it
   afterwards.  Privileges changed on them are lost: `PUBLIC` can execute them
   again, as by default.
+- **Some checksum values change.**  Logical checksums of tables with virtual
+  generated columns (PostgreSQL 18+), `regdatabase` columns (PostgreSQL 19),
+  or geometric values that hold `-0` or an unusual NaN; of materialized views
+  that are not populated; and physical database checksums with
+  `include_toast = true` and `include_system = false`.  All other values stay
+  the same (see
+  [Which upgrades change checksum values](#which-upgrades-change-checksum-values)).
+- **Limiting the read rate.**  `pg_integrity_checksums.max_read_rate` limits
+  how fast scans read from storage.  The default is no limit, as before.
+- **Damaged tuples are an error.**  A logical checksum of a tuple with a wrong
+  value length, column count or flag could crash the server; it now fails and
+  names the block and offset.
+
+Upgrade with:
+
+```sql
+ALTER EXTENSION pg_integrity_checksums UPDATE TO '2.11.0';
+```
 
 ### 2.10.0
 

@@ -149,7 +149,8 @@ table and each of its indexes may be read by different workers.  A relation
 that would take one worker much longer than its share of the database (at
 least 32 MB, and more than half of an even share of what is left without the
 larger ones) is scanned after the others, its blocks split across all workers
-like a table checksum.  With the data in memory the parallel scan finishes
+like a table checksum.  The size of a table includes its TOAST values, which a
+logical checksum reads.  With the data in memory the parallel scan finishes
 sooner; when the scan is bound by reading a few large tables from disk, the
 serial scan reads less.
 

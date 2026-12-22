@@ -15,6 +15,7 @@
 #include "miscadmin.h"
 #include "storage/bufmgr.h"
 #include "storage/bufpage.h"
+#include "storage/lmgr.h"
 #include "storage/predicate.h"
 #if PG_VERSION_NUM >= 170000
 #include "storage/read_stream.h"
@@ -33,10 +34,42 @@
 /* Check for interrupts once per this many blocks (must be a power of two). */
 #define SCAN_INTERRUPT_INTERVAL 64
 
+/*
+ * Claims of fewer blocks than this are read without a read stream: it would
+ * claim many of them ahead, and with them the TOAST values that such small
+ * claims are to divide (see pg_integrity_checksums_block_chunk()).
+ */
+#define SCAN_STREAM_MIN_CHUNK 16
+
 /*-------------------------------------------------------------------------
  * Block sources and readers
  *-------------------------------------------------------------------------
  */
+
+/*
+ * pg_integrity_checksums_toast_blocks - size of a table's TOAST relation
+ *
+ * Only used to divide work, so 0 is a valid answer when the TOAST relation is
+ * locked: the scan itself then waits for the lock.  The caller holds a lock on
+ * the table.
+ */
+BlockNumber
+pg_integrity_checksums_toast_blocks(Relation rel)
+{
+    Oid         toastoid = rel->rd_rel->reltoastrelid;
+    Relation    toastrel;
+    BlockNumber nblocks;
+
+    if (!OidIsValid(toastoid) ||
+        !ConditionalLockRelationOid(toastoid, AccessShareLock))
+        return 0;
+
+    toastrel = relation_open(toastoid, NoLock);
+    nblocks = RelationGetNumberOfBlocks(toastrel);
+    relation_close(toastrel, AccessShareLock);
+
+    return nblocks;
+}
 
 /*
  * checksum_block_source_range - a source of the blocks [start, end)
@@ -129,6 +162,8 @@ checksum_block_reader_begin(ChecksumBlockReader *reader, Relation rel,
                                          src->end - src->next);
 
 #if PG_VERSION_NUM >= 170000
+    if (src->pstate == NULL ||
+        src->pstate->block_chunk >= SCAN_STREAM_MIN_CHUNK)
     {
         int         flags = READ_STREAM_SEQUENTIAL;
 
@@ -151,21 +186,22 @@ Buffer
 checksum_block_reader_next(ChecksumBlockReader *reader)
 {
     Buffer      buf;
-#if PG_VERSION_NUM < 170000
-    BlockNumber blkno;
-#endif
 
     checksum_throttle_wait(0);
 
 #if PG_VERSION_NUM >= 170000
-    buf = read_stream_next_buffer(reader->stream, NULL);
-#else
-    blkno = block_source_next(reader->src);
-    if (blkno == InvalidBlockNumber)
-        return InvalidBuffer;
-    buf = ReadBufferExtended(reader->rel, MAIN_FORKNUM, blkno, RBM_NORMAL,
-                             reader->bstrategy);
+    if (reader->stream != NULL)
+        buf = read_stream_next_buffer(reader->stream, NULL);
+    else
 #endif
+    {
+        BlockNumber blkno = block_source_next(reader->src);
+
+        if (blkno == InvalidBlockNumber)
+            return InvalidBuffer;
+        buf = ReadBufferExtended(reader->rel, MAIN_FORKNUM, blkno, RBM_NORMAL,
+                                 reader->bstrategy);
+    }
 
     if (BufferIsValid(buf))
     {
@@ -196,7 +232,8 @@ void
 checksum_block_reader_end(ChecksumBlockReader *reader)
 {
 #if PG_VERSION_NUM >= 170000
-    read_stream_end(reader->stream);
+    if (reader->stream != NULL)
+        read_stream_end(reader->stream);
     reader->stream = NULL;
 #endif
     checksum_progress_end_relation(reader->progress_started);

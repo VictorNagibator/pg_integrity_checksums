@@ -49,9 +49,15 @@
  * PG_INTEGRITY_CHECKSUMS_NCHUNKS claims, rounded up to a power of two and
  * kept between PG_INTEGRITY_CHECKSUMS_BLOCK_CHUNK and
  * PG_INTEGRITY_CHECKSUMS_MAX_BLOCK_CHUNK blocks.
+ *
+ * "toast_blocks" are the TOAST blocks that a logical scan reads along with the
+ * nblocks heap blocks.  A claim is made smaller by their share, down to one
+ * heap block: a few heap blocks can point to gigabytes of TOAST values, and
+ * one participant would get them all.
  */
 uint32
-pg_integrity_checksums_block_chunk(BlockNumber nblocks)
+pg_integrity_checksums_block_chunk(BlockNumber nblocks,
+                                   BlockNumber toast_blocks)
 {
     uint32      chunk = PG_INTEGRITY_CHECKSUMS_BLOCK_CHUNK;
 
@@ -59,7 +65,27 @@ pg_integrity_checksums_block_chunk(BlockNumber nblocks)
            nblocks / chunk > PG_INTEGRITY_CHECKSUMS_NCHUNKS)
         chunk *= 2;
 
+    if (nblocks > 0)
+        chunk = Max(chunk / (1 + toast_blocks / nblocks), 1);
+
     return chunk;
+}
+
+/*
+ * pg_integrity_checksums_cap_workers - no more workers than there are claims
+ *
+ * This avoids paying worker startup cost for small relations.
+ */
+int
+pg_integrity_checksums_cap_workers(int workers, BlockNumber nblocks,
+                                   BlockNumber toast_blocks)
+{
+    uint32      chunk = Min(pg_integrity_checksums_block_chunk(nblocks,
+                                                               toast_blocks),
+                            PG_INTEGRITY_CHECKSUMS_BLOCK_CHUNK);
+    uint32      claims = nblocks / chunk + (nblocks % chunk != 0);
+
+    return (workers > 0 && (uint32) workers > claims) ? (int) claims : workers;
 }
 
 /*
@@ -345,23 +371,21 @@ pg_integrity_checksums_parallel_scan_blocks(ChecksumTaskType task_type, Oid relo
     bool        needs_snapshot = (task_type == CHECKSUM_TASK_TABLE_PHYSICAL ||
                                   task_type == CHECKSUM_TASK_TABLE_LOGICAL ||
                                   task_type == CHECKSUM_TASK_INDEX_LOGICAL);
+    BlockNumber toast_blocks = 0;
     int         i;
 
-    /*
-     * Do not launch more workers than there are block chunks.  This avoids
-     * paying worker startup cost for small relations.
-     */
-    if (nblocks == 0)
-        workers = 0;
-    else
+    /* Only a logical table checksum reads the TOAST values. */
+    if (task_type == CHECKSUM_TASK_TABLE_LOGICAL)
     {
-        uint32      chunks = nblocks / PG_INTEGRITY_CHECKSUMS_BLOCK_CHUNK +
-            (nblocks % PG_INTEGRITY_CHECKSUMS_BLOCK_CHUNK != 0);
+        /* The caller holds the lock. */
+        Relation    rel = relation_open(reloid, NoLock);
 
-        if ((uint32) workers > chunks)
-            workers = (int) chunks;
+        toast_blocks = pg_integrity_checksums_toast_blocks(rel);
+        relation_close(rel, NoLock);
     }
 
+    workers = pg_integrity_checksums_cap_workers(workers, nblocks,
+                                                 toast_blocks);
     if (workers <= 0)
         return;
 
@@ -404,7 +428,8 @@ pg_integrity_checksums_parallel_scan_blocks(ChecksumTaskType task_type, Oid relo
         state->algo = algo;
         state->agg_kind = agg->kind;
         state->nitems = nblocks;
-        state->block_chunk = pg_integrity_checksums_block_chunk(nblocks);
+        state->block_chunk = pg_integrity_checksums_block_chunk(nblocks,
+                                                                toast_blocks);
         state->snapshot_size = snapshot_size;
         pg_atomic_init_u32(&state->next_item, 0);
         pg_atomic_init_u32(&state->nparticipants, pcxt->nworkers + 1);
@@ -708,7 +733,8 @@ pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallelScan *scan,
         state->include_header = false;
         state->algo = scan->algo;
         state->nitems = scan->nblocks;
-        state->block_chunk = pg_integrity_checksums_block_chunk(scan->nblocks);
+        state->block_chunk = pg_integrity_checksums_block_chunk(scan->nblocks,
+                                                                scan->toast_blocks);
         state->snapshot_size = snapshot_size;
         state->nbuckets = scan->nbuckets;
         state->nkeys = scan->nkeys;

@@ -354,6 +354,41 @@ FROM pg_table_bucket_checksums('test_parallel_temp', 8);
 
 RESET pg_integrity_checksums.workers;
 DROP TABLE test_parallel_temp;
+-- A table with few heap blocks and large TOAST values is divided between the
+-- participants block by block: every value must still be read once.
+CREATE TABLE test_parallel_toast (id integer PRIMARY KEY, v text, pad char(500) DEFAULT 'x');
+ALTER TABLE test_parallel_toast ALTER COLUMN v SET STORAGE EXTERNAL;
+INSERT INTO test_parallel_toast SELECT i, repeat(md5(i::text), 1000) FROM generate_series(1, 200) i;
+SELECT pg_relation_size('test_parallel_toast') / current_setting('block_size')::integer < 64 AS below_one_chunk,
+       pg_table_size('test_parallel_toast') > 20 * pg_relation_size('test_parallel_toast') AS mostly_toast;
+ below_one_chunk | mostly_toast 
+-----------------+--------------
+ t               | t
+(1 row)
+
+SET pg_integrity_checksums.workers = 0;
+CREATE TEMP TABLE test_parallel_toast_serial AS
+SELECT pg_table_logical_checksum('test_parallel_toast'::regclass, 'fnv64') AS table_sum,
+       pg_table_columns_checksum('test_parallel_toast', '{id,v}') AS columns_sum,
+       (SELECT string_agg(b::text, ',' ORDER BY b.bucket)
+        FROM pg_table_bucket_checksums('test_parallel_toast', 8) b) AS buckets,
+       (SELECT string_agg(b::text, ',' ORDER BY b.start_block)
+        FROM pg_table_block_checksums('test_parallel_toast', 3) b) AS blocks;
+SET pg_integrity_checksums.workers = 4;
+SELECT pg_table_logical_checksum('test_parallel_toast'::regclass, 'fnv64') = table_sum AS table_equal,
+       pg_table_columns_checksum('test_parallel_toast', '{id,v}') = columns_sum AS columns_equal,
+       (SELECT string_agg(b::text, ',' ORDER BY b.bucket)
+        FROM pg_table_bucket_checksums('test_parallel_toast', 8) b) = buckets AS buckets_equal,
+       (SELECT string_agg(b::text, ',' ORDER BY b.start_block)
+        FROM pg_table_block_checksums('test_parallel_toast', 3) b) = blocks AS blocks_equal
+FROM test_parallel_toast_serial;
+ table_equal | columns_equal | buckets_equal | blocks_equal 
+-------------+---------------+---------------+--------------
+ t           | t             | t             | t
+(1 row)
+
+RESET pg_integrity_checksums.workers;
+DROP TABLE test_parallel_toast_serial, test_parallel_toast;
 -- Clean up
 DROP INDEX idx_test_parallel_group;
 DROP INDEX idx_test_parallel_data;

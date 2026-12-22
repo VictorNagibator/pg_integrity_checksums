@@ -73,7 +73,8 @@ typedef struct ChecksumParallelState
  * Blocks claimed per atomic fetch during a parallel scan: at least
  * PG_INTEGRITY_CHECKSUMS_BLOCK_CHUNK, and for large relations enough that
  * there are about PG_INTEGRITY_CHECKSUMS_NCHUNKS claims, as in a parallel
- * sequential scan; see pg_integrity_checksums_block_chunk().
+ * sequential scan; see pg_integrity_checksums_block_chunk().  Fewer when the
+ * scan also reads many TOAST blocks for each heap block.
  */
 #define PG_INTEGRITY_CHECKSUMS_BLOCK_CHUNK 64
 #define PG_INTEGRITY_CHECKSUMS_MAX_BLOCK_CHUNK 8192
@@ -89,7 +90,10 @@ extern void pg_integrity_checksums_parallel_scan_blocks(ChecksumTaskType task_ty
                                                         uint32 nblocks,
                                                         int workers, ChecksumAlgo algo,
                                                         ChecksumAggregate *agg);
-extern uint32 pg_integrity_checksums_block_chunk(BlockNumber nblocks);
+extern uint32 pg_integrity_checksums_block_chunk(BlockNumber nblocks,
+                                                 BlockNumber toast_blocks);
+extern int  pg_integrity_checksums_cap_workers(int workers, BlockNumber nblocks,
+                                               BlockNumber toast_blocks);
 extern bool pg_integrity_checksums_parallel_consume(ChecksumParallelState *state,
                                                    uint32 chunk,
                                                    uint32 *start, uint32 *end);
@@ -103,6 +107,7 @@ typedef struct ChecksumDiffParallelScan
 {
     Oid         reloid;
     uint32      nblocks;
+    uint32      toast_blocks;   /* see pg_integrity_checksums_block_chunk() */
     int         workers;
     ChecksumAlgo algo;
     uint32      nbuckets;

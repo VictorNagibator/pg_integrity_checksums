@@ -1,6 +1,6 @@
 Revision history for pg_integrity_checksums CLI
 
-Unreleased
+0.9.0   2026-12-23
 
     - Feature: compare works on databases that are being written to.
       --recheck DURATION compares the differing rows again and drops those

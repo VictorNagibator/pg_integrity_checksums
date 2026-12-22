@@ -41,15 +41,29 @@ func TestHasDifferences(t *testing.T) {
 	}
 }
 
-// Warnings go to stderr in the compare command; the JSON report must not
-// change shape because of them.
-func TestReportJSONOmitsWarnings(t *testing.T) {
-	out, err := json.Marshal(Report{Warnings: []string{"w"}})
-	if err != nil {
-		t.Fatal(err)
+// --preflight finds some of what Run warns about too; a report has it once.
+func TestAddWarnings(t *testing.T) {
+	r := Report{Warnings: []string{"a", "b"}}
+	r.AddWarnings([]string{"b", "c"})
+	if got := strings.Join(r.Warnings, ","); got != "a,b,c" {
+		t.Errorf("warnings = %s", got)
 	}
-	if strings.Contains(string(out), "warning") {
-		t.Fatalf("warnings in JSON report: %s", out)
+}
+
+// The JSON report has the warnings, which --quiet hides on stderr, and no
+// empty field without them.
+func TestReportJSONWarnings(t *testing.T) {
+	for _, tc := range []struct {
+		warnings []string
+		want     bool
+	}{{[]string{"w"}, true}, {nil, false}} {
+		out, err := json.Marshal(Report{Warnings: tc.warnings})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(out), `"warnings":["w"]`); got != tc.want {
+			t.Errorf("warnings %q in %s: %v, want %v", tc.warnings, out, got, tc.want)
+		}
 	}
 }
 

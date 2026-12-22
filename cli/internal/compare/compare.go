@@ -112,9 +112,17 @@ type Report struct {
 	// Sequences.
 	Sequences       []Sequence       `json:"sequences,omitempty"`
 	SequenceSummary *SequenceSummary `json:"sequence_summary,omitempty"`
-	// Warnings are the messages also passed to Options.Warn.  They are not
-	// part of the JSON report.
-	Warnings []string `json:"-"`
+	// Warnings are the messages also passed to Options.Warn.
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// AddWarnings adds the warnings that the report does not have yet.
+func (r *Report) AddWarnings(warnings []string) {
+	for _, w := range warnings {
+		if !slices.Contains(r.Warnings, w) {
+			r.Warnings = append(r.Warnings, w)
+		}
+	}
 }
 
 // HasDifferences reports whether a table or a compared sequence differs.
@@ -177,8 +185,7 @@ func Run(ctx context.Context, source, target *pgdb.Side, opts Options) (Report, 
 	report.Source = SideInfo{source.Database, source.ExtensionVersion, source.PostgresVersion}
 	report.Target = SideInfo{target.Database, target.ExtensionVersion, target.PostgresVersion}
 	if source.ExtensionVersion != target.ExtensionVersion {
-		warn("source extension %s, target extension %s; a release that changed checksum values makes equal rows differ",
-			source.ExtensionVersion, target.ExtensionVersion)
+		warn(extensionVersionsDiffer, source.ExtensionVersion, target.ExtensionVersion)
 	}
 
 	targetByName := make(map[tableName]pgdb.SideTable, len(targetTables))

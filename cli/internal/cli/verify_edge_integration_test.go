@@ -12,9 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
-
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/baseline"
 	"github.com/VictorNagibator/pg_integrity_checksums/cli/internal/pgdb"
 )
@@ -42,13 +39,7 @@ func newEmptyDatabase(t *testing.T) (string, *sql.DB) {
 	}
 	t.Cleanup(func() { admin.ExecContext(ctx, "DROP DATABASE "+dbname) })
 
-	cfg, err := pgx.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Database = dbname
-	emptyDSN := stdlib.RegisterConnConfig(cfg)
-	t.Cleanup(func() { stdlib.UnregisterConnConfig(emptyDSN) })
+	emptyDSN := withRuntimeParams(t, dsn, "dbname="+dbname)
 
 	db, err := pgdb.Open(ctx, emptyDSN)
 	if err != nil {

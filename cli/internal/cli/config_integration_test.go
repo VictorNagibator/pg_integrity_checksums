@@ -97,12 +97,22 @@ func TestCompletionOutputs(t *testing.T) {
 		if code != 0 || strings.TrimSpace(out) == "" {
 			t.Fatalf("completion %s: code=%d out=%q err=%s", shell, code, out, errOut)
 		}
-		for _, command := range strings.Fields(completionCommands) {
+		for _, command := range helpCommands() {
 			if !regexp.MustCompile(`\b` + command + `\b`).MatchString(out) {
 				t.Errorf("completion %s does not know the command %s", shell, command)
 			}
 		}
 	}
+}
+
+// helpCommands returns the commands that the help lists.
+func helpCommands() []string {
+	_, help, _ := runCLI("help")
+	var commands []string
+	for _, m := range regexp.MustCompile(`(?m)^  pg_integrity_checksums ([a-z]+)`).FindAllStringSubmatch(help, -1) {
+		commands = append(commands, m[1])
+	}
+	return commands
 }
 
 // TestCompletionFlags compares the flags in the bash script with the help of
@@ -111,8 +121,8 @@ func TestCompletionFlags(t *testing.T) {
 	_, script, _ := runCLI("completion", "bash")
 	known := strings.Fields(script)
 	flagRE := regexp.MustCompile(`(?m)(?:^  -|--)([a-z][a-z-]*)`)
-	for _, command := range strings.Fields(completionCommands) {
-		if command == "help" || command == "version" || command == "completion" || command == "config" {
+	for _, command := range helpCommands() {
+		if command == "version" || command == "completion" || command == "config" {
 			continue // no flags, or only those of a subcommand
 		}
 		_, _, help := runCLI(command, "--help")

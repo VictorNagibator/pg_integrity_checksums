@@ -242,7 +242,7 @@ of the pinned release or of the build scripts makes a new one.
 
 | Workflow | When | What |
 |---|---|---|
-| CI | PRs, `main`, nightly | Regression and TAP tests on Linux x86_64 and arm64, macOS arm64, Windows x64 (MinGW), FreeBSD amd64 and (nightly) arm64 |
+| CI | PRs, `main`, nightly | Regression and TAP tests on Linux x86_64 and arm64, macOS arm64, Windows x64 (MinGW-w64, UCRT), FreeBSD amd64 and (nightly) arm64 |
 | Quality | PRs, `main`, nightly | Coverage (regression tests, uploaded to Codecov) and an ASAN/UBSAN build running every regression test except `parallel` |
 | Golden values | PRs | `scripts/golden.sh` against the target branch on PostgreSQL 12 and 19: fails when a checksum value changes, unless the PR is labelled `changes-values` |
 | CodeQL | every PR and `main` push, weekly | Static analysis of the C and Go sources |

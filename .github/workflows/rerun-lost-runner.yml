@@ -8,6 +8,7 @@ on:
   workflow_run:
     workflows: [ CI, Quality, C analysis, Big-endian, CLI, CLI Integration ]
     types: [ completed ]
+    branches: [ main ]  # where scheduled runs are
 
 permissions: {}
 

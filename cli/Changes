@@ -38,6 +38,9 @@ Unreleased
       captures an empty baseline.
     - Fix: an unknown key in the config file is an error.  A misspelled key
       was ignored, also by config validate.
+    - Fix: the PowerShell completion knows init and config, the bash one
+      --hash, --no-indexes, --no-sequences, --verbose and --force, and
+      diff --help names --output, --key-file and the junit format.
     - Fix: config show selects the profile named by PGICS_PROFILE, as the
       other commands do.
     - Security: config show masks passwords it used to print: the password

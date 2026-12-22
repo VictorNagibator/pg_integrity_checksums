@@ -713,19 +713,12 @@ diff_leaf_end(DiffScanState *state)
  * diff_bucket_workers - number of parallel workers for a bucket scan of one
  * heap relation, 0 to scan it in the calling backend
  *
- * Also returns the number of its TOAST blocks, for the parallel scan.
+ * pg_integrity_checksums_parallel_scan_diff() starts fewer for a small one.
  */
 static int
-diff_bucket_workers(Relation rel, BlockNumber nblocks, BlockNumber *toast_blocks)
+diff_bucket_workers(Relation rel, BlockNumber nblocks)
 {
-    int         workers = pg_integrity_checksums_worker_count_for(rel);
-
-    *toast_blocks = 0;
-    if (workers <= 0 || nblocks == 0)
-        return 0;
-
-    *toast_blocks = pg_integrity_checksums_toast_blocks(rel);
-    return pg_integrity_checksums_cap_workers(workers, nblocks, *toast_blocks);
+    return nblocks == 0 ? 0 : pg_integrity_checksums_worker_count_for(rel);
 }
 
 /*
@@ -776,7 +769,6 @@ diff_scan_relation(Relation rel, TupleDesc order_desc, Snapshot snapshot,
     BufferAccessStrategy bstrategy;
     ChecksumBlockSource src;
     BlockNumber nblocks;
-    BlockNumber toast_blocks = 0;
     int         workers = 0;
 
     if (rel->rd_rel->relkind == RELKIND_PARTITIONED_TABLE)
@@ -817,7 +809,7 @@ diff_scan_relation(Relation rel, TupleDesc order_desc, Snapshot snapshot,
      * scanned here.
      */
     if (order_desc == NULL)
-        workers = diff_bucket_workers(rel, nblocks, &toast_blocks);
+        workers = diff_bucket_workers(rel, nblocks);
 
     if (workers > 0)
     {
@@ -826,7 +818,6 @@ diff_scan_relation(Relation rel, TupleDesc order_desc, Snapshot snapshot,
         memset(&scan, 0, sizeof(scan));
         scan.reloid = RelationGetRelid(rel);
         scan.nblocks = nblocks;
-        scan.toast_blocks = toast_blocks;
         scan.workers = workers;
         scan.algo = state->algo;
         scan.nbuckets = state->nbuckets;
@@ -1166,7 +1157,6 @@ pg_table_block_checksums(PG_FUNCTION_ARGS)
     ChecksumBlockSource src;
     Snapshot    snapshot;
     BlockNumber nblocks;
-    BlockNumber toast_blocks = 0;
     int32       per_range;
     uint64      start;
     uint64      nranges;
@@ -1202,7 +1192,7 @@ pg_table_block_checksums(PG_FUNCTION_ARGS)
      */
     nranges = ((uint64) nblocks + (uint64) per_range - 1) / (uint64) per_range;
     if (nranges > 0 && nranges <= DIFF_MAX_BUCKETS)
-        workers = diff_bucket_workers(rel, nblocks, &toast_blocks);
+        workers = diff_bucket_workers(rel, nblocks);
     if (workers > 0)
     {
         ChecksumDiffParallelScan scan;
@@ -1213,7 +1203,6 @@ pg_table_block_checksums(PG_FUNCTION_ARGS)
         memset(&scan, 0, sizeof(scan));
         scan.reloid = RelationGetRelid(rel);
         scan.nblocks = nblocks;
-        scan.toast_blocks = toast_blocks;
         scan.workers = workers;
         scan.algo = state.algo;
         scan.nbuckets = (uint32) nranges;

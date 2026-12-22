@@ -92,8 +92,6 @@ extern void pg_integrity_checksums_parallel_scan_blocks(ChecksumTaskType task_ty
                                                         ChecksumAggregate *agg);
 extern uint32 pg_integrity_checksums_block_chunk(BlockNumber nblocks,
                                                  BlockNumber toast_blocks);
-extern int  pg_integrity_checksums_cap_workers(int workers, BlockNumber nblocks,
-                                               BlockNumber toast_blocks);
 extern bool pg_integrity_checksums_parallel_consume(ChecksumParallelState *state,
                                                    uint32 chunk,
                                                    uint32 *start, uint32 *end);
@@ -107,8 +105,7 @@ typedef struct ChecksumDiffParallelScan
 {
     Oid         reloid;
     uint32      nblocks;
-    uint32      toast_blocks;   /* see pg_integrity_checksums_block_chunk() */
-    int         workers;
+    int         workers;        /* at most; fewer for a small relation */
     ChecksumAlgo algo;
     uint32      nbuckets;
     int         nkeys;

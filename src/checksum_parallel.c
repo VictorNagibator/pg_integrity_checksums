@@ -17,6 +17,7 @@
 #include "storage/dsm.h"
 #include "storage/sharedfileset.h"
 #include "storage/shm_toc.h"
+#include "utils/lsyscache.h"
 #include "utils/rel.h"
 #include "utils/sharedtuplestore.h"
 #include "utils/snapmgr.h"
@@ -76,7 +77,7 @@ pg_integrity_checksums_block_chunk(BlockNumber nblocks,
  *
  * This avoids paying worker startup cost for small relations.
  */
-int
+static int
 pg_integrity_checksums_cap_workers(int workers, BlockNumber nblocks,
                                    BlockNumber toast_blocks)
 {
@@ -85,7 +86,7 @@ pg_integrity_checksums_cap_workers(int workers, BlockNumber nblocks,
                             PG_INTEGRITY_CHECKSUMS_BLOCK_CHUNK);
     uint32      claims = nblocks / chunk + (nblocks % chunk != 0);
 
-    return (workers > 0 && (uint32) workers > claims) ? (int) claims : workers;
+    return Min(workers, (int) claims);
 }
 
 /*
@@ -646,6 +647,39 @@ pg_integrity_checksums_parallel_scan_database(bool physical,
 
 
 /*
+ * diff_scan_toast_blocks - TOAST blocks that a diff scan reads
+ *
+ * 0 when none of the chosen columns and keys can have TOAST values: small
+ * claims would then only slow down the scan of the heap.
+ */
+static BlockNumber
+diff_scan_toast_blocks(const ChecksumDiffParallelScan *scan)
+{
+    /* The caller holds the lock. */
+    Relation    rel = relation_open(scan->reloid, NoLock);
+    TupleDesc   tupdesc = RelationGetDescr(rel);
+    bool        toasted = (scan->ncolumns == 0);    /* all columns are read */
+    BlockNumber toast_blocks;
+    int         k;
+
+    for (k = 0; k < scan->nkeys + scan->ncolumns && !toasted; k++)
+    {
+        const char *name = k < scan->nkeys ?
+            scan->keynames[k] : scan->columns[k - scan->nkeys];
+        AttrNumber  attnum = get_attnum(scan->reloid, name);
+
+        /* A missing column is reported by the scan. */
+        toasted = attnum > 0 &&
+            TupleDescAttr(tupdesc, attnum - 1)->attlen == -1;
+    }
+
+    toast_blocks = toasted ? pg_integrity_checksums_toast_blocks(rel) : 0;
+    relation_close(rel, NoLock);
+
+    return toast_blocks;
+}
+
+/*
  * pg_integrity_checksums_parallel_scan_diff - a diff scan of one heap
  * relation in parallel
  *
@@ -679,7 +713,11 @@ pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallelScan *scan,
     Size        names_size = 1;
     Size        shared_size = sizeof(pg_atomic_uint64) * 2 * (Size) scan->nbuckets;
     Size        wanted_size = sizeof(bool) * (Size) scan->nbuckets;
-    Size        sts_size = sts_estimate(scan->workers + 1);
+    BlockNumber toast_blocks = diff_scan_toast_blocks(scan);
+    int         workers = pg_integrity_checksums_cap_workers(scan->workers,
+                                                             scan->nblocks,
+                                                             toast_blocks);
+    Size        sts_size = sts_estimate(workers + 1);
     uint32      snapshot_size = (uint32) EstimateSnapshotSpace(snapshot);
     int         nkeys_toc = 5;
     int         k;
@@ -699,12 +737,12 @@ pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallelScan *scan,
 
         pcxt = CreateParallelContext("pg_integrity_checksums",
                                      "pg_integrity_checksums_parallel_worker_main",
-                                     scan->workers);
+                                     workers);
         pcxt_cleanup = pcxt;
 
         shm_toc_initialize_estimator(&e);
         shm_toc_estimate_chunk(&e, sizeof(ChecksumParallelState));
-        shm_toc_estimate_chunk(&e, sizeof(ChecksumWorkerResult) * scan->workers);
+        shm_toc_estimate_chunk(&e, sizeof(ChecksumWorkerResult) * workers);
         shm_toc_estimate_chunk(&e, snapshot_size);
         shm_toc_estimate_chunk(&e, names_size);
         if (scan->rows)
@@ -734,7 +772,7 @@ pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallelScan *scan,
         state->algo = scan->algo;
         state->nitems = scan->nblocks;
         state->block_chunk = pg_integrity_checksums_block_chunk(scan->nblocks,
-                                                                scan->toast_blocks);
+                                                                toast_blocks);
         state->snapshot_size = snapshot_size;
         state->nbuckets = scan->nbuckets;
         state->nkeys = scan->nkeys;
@@ -746,9 +784,9 @@ pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallelScan *scan,
         pg_atomic_init_u32(&state->nparticipants, pcxt->nworkers + 1);
 
         /* Not used by diff scans, but every worker looks it up. */
-        results = shm_toc_allocate(pcxt->toc, sizeof(ChecksumWorkerResult) * scan->workers);
+        results = shm_toc_allocate(pcxt->toc, sizeof(ChecksumWorkerResult) * workers);
         shm_toc_insert(pcxt->toc, CHECKSUM_KEY_RESULTS, results);
-        memset(results, 0, sizeof(ChecksumWorkerResult) * scan->workers);
+        memset(results, 0, sizeof(ChecksumWorkerResult) * workers);
 
         {
             char       *snap = shm_toc_allocate(pcxt->toc, snapshot_size);
@@ -778,7 +816,7 @@ pg_integrity_checksums_parallel_scan_diff(const ChecksumDiffParallelScan *scan,
 
             SharedFileSetInit(fileset, pcxt->seg);
             shm_toc_insert(pcxt->toc, CHECKSUM_KEY_FILESET, fileset);
-            rows = sts_initialize(sts, scan->workers + 1, 0, 0,
+            rows = sts_initialize(sts, workers + 1, 0, 0,
                                   SHARED_TUPLESTORE_SINGLE_PASS, fileset,
                                   "pg_integrity_checksums_rows");
             shm_toc_insert(pcxt->toc, CHECKSUM_KEY_STS, sts);

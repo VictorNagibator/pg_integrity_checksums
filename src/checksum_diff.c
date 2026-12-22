@@ -1098,7 +1098,8 @@ pg_table_row_checksums(PG_FUNCTION_ARGS)
  *   RETURNS bytea
  *
  * Logical checksum of the table as if it only had the listed columns, in the
- * listed order.
+ * listed order.  NULL for a materialized view that is not populated, like
+ * pg_table_logical_checksum().
  */
 PG_FUNCTION_INFO_V1(pg_table_columns_checksum);
 
@@ -1115,6 +1116,11 @@ pg_table_columns_checksum(PG_FUNCTION_ARGS)
 
     rel = diff_open_table(PG_GETARG_OID(0), true);
     diff_resolve_columns(rel, PG_GETARG_ARRAYTYPE_P(1), &state);
+    if (!RelationIsPopulated(rel))
+    {
+        relation_close(rel, AccessShareLock);
+        PG_RETURN_NULL();
+    }
     state.aggs = diff_alloc_aggs(1, state.algo);
 
     diff_scan_relation(rel, NULL, pg_integrity_checksums_get_snapshot(),

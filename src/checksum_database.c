@@ -267,6 +267,13 @@ collect_database_items(const DatabaseScanOptions *opts, Snapshot snapshot,
                  relkind != RELKIND_TOASTVALUE)
             continue;
 
+        /*
+         * A materialized view that is not populated has no content, which is
+         * a normal state (WITH NO DATA) and no reason to fail a strict scan.
+         */
+        if (!opts->physical && !classForm->relispopulated)
+            continue;
+
         if (!opts->include_indexes && relkind == RELKIND_INDEX)
             continue;
 

@@ -403,7 +403,8 @@ pg_table_logical_checksum_algo(PG_FUNCTION_ARGS)
  * same checksum.  "agg" is a logical aggregate for "algo".
  *
  * *is_null is set for TOAST relations, whose content is covered through the
- * parent table.
+ * parent table, and for materialized views that are not populated: reading
+ * one is an error in SQL, so it must not pass for an empty one.
  */
 static void
 pg_table_logical_checksum_accum(Oid reloid, bool check_privileges,
@@ -426,7 +427,7 @@ pg_table_logical_checksum_accum(Oid reloid, bool check_privileges,
 
     relkind = rel->rd_rel->relkind;
 
-    if (relkind == RELKIND_TOASTVALUE)
+    if (relkind == RELKIND_TOASTVALUE || !RelationIsPopulated(rel))
     {
         relation_close(rel, AccessShareLock);
         *is_null = true;
@@ -499,7 +500,8 @@ pg_table_logical_checksum_accum(Oid reloid, bool check_privileges,
 /*
  * pg_table_logical_checksum_calc - logical table checksum for one algo
  *
- * Sets *is_null when the checksum is undefined (a TOAST relation).
+ * Sets *is_null when the checksum is undefined (a TOAST relation, or a
+ * materialized view that is not populated).
  */
 uint64
 pg_table_logical_checksum_calc(Oid reloid, bool check_privileges,

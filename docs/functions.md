@@ -235,7 +235,8 @@ Aggregates canonical logical row checksums for an entire table.  It does not
 require a primary key, and relation OIDs are not included.  Duplicate rows are
 preserved by a sum-plus-count aggregate, so two identical rows contribute
 twice.  Requires `SELECT` on the table; returns NULL for a TOAST relation
-(toast content is covered when the parent table detoasts its values).
+(toast content is covered when the parent table detoasts its values) and for a
+materialized view that is not populated (`WITH NO DATA`), which cannot be read.
 
 ```sql
 -- Logical checksum (no primary key required)
@@ -418,7 +419,8 @@ are vacuumed.  `include_sequences` (default false, since 2.10) adds the
 [logical checksum of every sequence](#sequence-level-functions-logical-only):
 use it to check a dump, a migration or a copy, not a replica, whose sequence
 state differs from its primary's.  Unlogged sequences are left out on a
-standby, which has no state for them.  The generic overload takes it as its
+standby, which has no state for them.  A materialized view that is not
+populated is left out too.  The generic overload takes `include_sequences` as its
 fourth argument: `pg_database_logical_checksum(boolean, boolean, text,
 include_sequences boolean)`.
 
@@ -652,8 +654,9 @@ order.  With every column in table order it equals
 
 `columns` holds column names, not quoted identifiers; each may be listed once,
 and an empty list is an error.  The order matters: pass the same list on both
-sides.  The function requires `SELECT` on the whole table and uses parallel
-workers like `pg_table_logical_checksum`.
+sides.  The function requires `SELECT` on the whole table, uses parallel
+workers and returns NULL for a materialized view that is not populated, like
+`pg_table_logical_checksum`.
 
 ```sql
 SELECT pg_table_columns_checksum('orders', '{id,customer_id,amount}');

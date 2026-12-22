@@ -247,22 +247,38 @@ skipped_status_reason(uint8 status)
 }
 
 /*
+ * relation_label - a relation as messages of a database scan name it
+ *
+ * The qualified name in quotes: a database can hold many tables of one name.
+ * A relation that is gone by now is named by its OID.
+ */
+static char *
+relation_label(Oid relid)
+{
+    char       *relname = get_rel_name(relid);
+    char       *nspname = NULL;
+
+    if (relname != NULL)
+        nspname = get_namespace_name(get_rel_namespace(relid));
+    if (nspname == NULL)
+        return psprintf("with OID %u", relid);
+
+    return psprintf("\"%s.%s\"", nspname, relname);
+}
+
+/*
  * pg_integrity_checksums_report_skipped_relation - strict-mode error for skipped relation
  */
 static void
 pg_integrity_checksums_report_skipped_relation(Oid relid, uint8 status)
 {
-    char       *relname;
-
     if (!pg_integrity_checksums_strict)
         return;
 
-    relname = get_rel_name(relid);
-
     ereport(ERROR,
             (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-             errmsg("relation \"%s\" cannot be checksummed",
-                    relname ? relname : "?"),
+             errmsg("relation %s cannot be checksummed",
+                    relation_label(relid)),
              errdetail("%s.", skipped_status_reason(status)),
              errhint("Set pg_integrity_checksums.strict = false to skip relations without a usable checksum.")));
 }
@@ -431,12 +447,12 @@ warn_relation_failed(Oid relid, const char *message)
 {
     if (IsParallelWorker())
         elog(LOG,
-             "skipping relation %u while computing database checksum: %s",
-             relid, message);
+             "skipping relation %s while computing database checksum: %s",
+             relation_label(relid), message);
     else
         ereport(WARNING,
-                (errmsg("skipping relation %u while computing database checksum",
-                        relid),
+                (errmsg("skipping relation %s while computing database checksum",
+                        relation_label(relid)),
                  errdetail("%s", message)));
 }
 
@@ -650,14 +666,10 @@ compute_database_relation_locked(ChecksumRelationItem *item, bool physical,
              * page) do not say which relation the scan was working on.
              */
             if (sqlerrcode != ERRCODE_QUERY_CANCELED)
-            {
-                char       *relname = get_rel_name(relid);
-
-                edata->context = psprintf("while computing the database checksum of relation \"%s\" (OID %u)%s%s",
-                                          relname ? relname : "?", relid,
+                edata->context = psprintf("while computing the database checksum of relation %s (OID %u)%s%s",
+                                          relation_label(relid), relid,
                                           edata->context ? "\n" : "",
                                           edata->context ? edata->context : "");
-            }
 
             ReThrowError(edata);
         }

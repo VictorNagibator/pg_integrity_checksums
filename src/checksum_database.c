@@ -438,7 +438,8 @@ relation_size_cmp(const void *a, const void *b)
  *
  *  - Indexes whose expressions or predicate call functions that are not
  *    PARALLEL SAFE.  They cannot be evaluated in parallel mode, by the
- *    workers or by the leader.
+ *    workers or by the leader.  Indexes that are locked now are left to the
+ *    leader too: it waits for the lock, or skips them, when it gets there.
  *  - Relations so large that the participant that got one would still be
  *    busy with it when the others have run out of work: more than half of an
  *    even share.  Outside parallel mode the scan of such a relation starts

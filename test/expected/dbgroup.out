@@ -83,7 +83,7 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN
     GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT, ctx = PG_EXCEPTION_CONTEXT;
     RAISE WARNING 'error: %, names the index: %', msg,
-        ctx LIKE '%relation "dbgroup_t_bad"%';
+        ctx LIKE '%relation "dbgroup.dbgroup_t_bad"%';
 END
 $$;
 WARNING:  error: dbgroup.f failed, names the index: t
@@ -116,7 +116,7 @@ EXCEPTION WHEN feature_not_supported THEN
     RAISE WARNING 'strict: %', SQLERRM;
 END
 $$;
-WARNING:  strict: relation "dbgroup_t_a" cannot be checksummed
+WARNING:  strict: relation "dbgroup.dbgroup_t_a" cannot be checksummed
 SET pg_integrity_checksums.strict = off;
 SET client_min_messages = error;
 SELECT pg_database_logical_checksum(false, true, 'fnv64') <> :'serial64' AS invalid_index_left_out;

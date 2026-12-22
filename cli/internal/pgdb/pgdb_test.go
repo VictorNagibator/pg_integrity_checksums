@@ -67,6 +67,37 @@ func TestMatchesScopeGlobs(t *testing.T) {
 	}
 }
 
+// A slash is an ordinary character of a name, not a separator of a path.
+func TestMatchesScopeSlash(t *testing.T) {
+	c := Candidate{Kind: baseline.ObjectTable, Schema: "app/eu", Name: "a/b"}
+	for _, tc := range []struct {
+		schema, table string
+		want          bool
+	}{
+		{"*", "*", true},
+		{"app*", "*", true},
+		{"app?eu", "a?b", true},
+		{"app/eu", "a/b", true},
+		{"app/*", "app/eu.a/*", true},
+		{"*", "a[/]b", true},
+		{"*", "*.*", true},
+		{"app", "*", false},
+		{"*", "a", false},
+	} {
+		scope := baseline.NewScope()
+		scope.Schemas = []string{tc.schema}
+		scope.Tables = []string{tc.table}
+		if got := matchesScope(c, scope); got != tc.want {
+			t.Errorf("schema %q, table %q: match = %v, want %v", tc.schema, tc.table, got, tc.want)
+		}
+	}
+	scope := baseline.NewScope()
+	scope.ExcludeTables = []string{"a*"}
+	if matchesScope(c, scope) {
+		t.Error("the table is not excluded")
+	}
+}
+
 func TestMatchesScopeTableFilterAppliesToIndexes(t *testing.T) {
 	scope := baseline.NewScope()
 	scope.Tables = []string{"app.orders"}

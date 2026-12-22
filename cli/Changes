@@ -9,6 +9,9 @@ Unreleased
       versions, encodings and the replication state first.  These were only
       in the mcp command.  --slot names the slots to wait for when the
       target also subscribes to another publisher.
+    - compare --preflight, the mcp tools and the documentation say how to
+      synchronize sequences on PostgreSQL 19.  They said that logical
+      replication never copies them.
     - Change: check_prerequisites of the mcp command reports what concerns
       only tables outside the configured scope as a warning, not an error.
     - Feature: compare --sequences compares sequences too.

@@ -37,7 +37,7 @@ type SubscriptionState struct {
 	Enabled      bool     `json:"enabled"`
 	Slot         string   `json:"slot,omitempty"`
 	Publications []string `json:"publications"`
-	NotReady     []string `json:"not_ready,omitempty" jsonschema:"tables whose initial copy is not done, with their state"`
+	NotReady     []string `json:"not_ready,omitempty" jsonschema:"tables (and sequences, PostgreSQL 19) whose initial copy is not done, with their state"`
 }
 
 // Prerequisites is the result of CheckPrerequisites.
@@ -149,6 +149,10 @@ func checkSides(ctx context.Context, source, target *pgdb.Side, out *Prerequisit
 	return nil
 }
 
+// sequencesNote says why the sequences of a logical replica differ.
+const sequencesNote = "logical replication does not keep sequences up to date: a comparison of sequences reports them as different unless they are synchronized " +
+	"(on PostgreSQL 19 and later with a publication FOR ALL SEQUENCES and ALTER SUBSCRIPTION ... REFRESH SEQUENCES)"
+
 func checkReplication(ctx context.Context, source, target *pgdb.Side, scope baseline.Scope, out *Prerequisites) {
 	var subs []pgdb.Subscription
 	if err := target.Guard(ctx, func() (err error) {
@@ -177,7 +181,7 @@ func checkReplication(ctx context.Context, source, target *pgdb.Side, scope base
 				"subscription %s is disabled, so target does not receive changes (an apply error with disable_on_error disables it; the server log says why)", sub.Name)
 		}
 		out.addTables(scope, "subscription_tables_not_ready",
-			"subscription %s has tables whose initial copy is not done: %s", sub.Name, sub.NotReady())
+			"subscription %s has relations whose initial copy is not done: %s", sub.Name, sub.NotReady())
 		for _, p := range sub.Publications {
 			if !seen[p] {
 				seen[p] = true
@@ -185,7 +189,7 @@ func checkReplication(ctx context.Context, source, target *pgdb.Side, scope base
 			}
 		}
 	}
-	out.add(SeverityInfo, "sequences", "logical replication does not copy sequences: a comparison of sequences reports them as different unless they are synchronized")
+	out.add(SeverityInfo, "sequences", sequencesNote)
 
 	var pubs []pgdb.Publication
 	if err := source.Guard(ctx, func() (err error) {

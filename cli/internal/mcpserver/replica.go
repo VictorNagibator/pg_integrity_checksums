@@ -32,7 +32,7 @@ func (s *Server) addReplicaTools(srv *mcp.Server, readOnly func(string) *mcp.Too
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "compare_sequences",
 		Description: "Compare the sequences of the scope (definition and last value) between source and target.  " +
-			"Logical replication does not copy sequences, so on a subscriber they differ unless synchronized; after a dump and restore they must be equal.",
+			"Logical replication does not keep sequences up to date, so on a subscriber they differ unless synchronized (PostgreSQL 19: ALTER SUBSCRIPTION ... REFRESH SEQUENCES); after a dump and restore they must be equal.",
 		Annotations: readOnly("Compare sequences"),
 	}, s.compareSequences)
 }

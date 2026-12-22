@@ -147,6 +147,26 @@ system_toast_relations(Oid infoschema_nsp, Snapshot snapshot, int *ntoast)
 }
 
 /*
+ * index_table_is_populated - can the table of an index be read?
+ *
+ * False only for an index of a materialized view that is not populated.
+ */
+static bool
+index_table_is_populated(Oid indexoid)
+{
+    Oid         heapoid = IndexGetRelation(indexoid, true);
+    HeapTuple   tuple = SearchSysCache1(RELOID, ObjectIdGetDatum(heapoid));
+    bool        populated = true;
+
+    if (HeapTupleIsValid(tuple))
+    {
+        populated = ((Form_pg_class) GETSTRUCT(tuple))->relispopulated;
+        ReleaseSysCache(tuple);
+    }
+    return populated;
+}
+
+/*
  * collect_database_items - the relations a database checksum covers
  *
  * Scans pg_class with the statement snapshot and returns the relations that
@@ -274,6 +294,16 @@ collect_database_items(const DatabaseScanOptions *opts, Snapshot snapshot,
         if (opts->filter != NULL &&
             bsearch(&relid, opts->filter, opts->nfilter, sizeof(Oid),
                     oid_cmp_local) == NULL)
+            continue;
+
+        /*
+         * A materialized view that is not populated has no content, which is
+         * a normal state (WITH NO DATA) and no reason to fail a strict scan.
+         * Its indexes have none either, but their own flag is always set.
+         */
+        if (!opts->physical &&
+            !(relkind == RELKIND_INDEX ? index_table_is_populated(relid)
+              : classForm->relispopulated))
             continue;
 
         if (nitems >= capacity)

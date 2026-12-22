@@ -47,6 +47,11 @@ Unreleased
       a float column, and so is every NaN as one value.  The two are equal,
       but point '(-0,0)' and '(0,0)' had different checksums.  Only checksums
       of rows with such a coordinate change.
+    - Fix (changes values): the logical checksum of a materialized view that
+      is not populated (WITH NO DATA) is NULL.  It was the checksum of an
+      empty table, although reading the view is an error.  The same goes for
+      the logical checksum of its indexes.  A logical database checksum leaves
+      such a view and its indexes out.
     - Fix (changes values): a regdatabase column (PostgreSQL 19) is hashed by
       the name of the database, as the other reg* types are hashed by name.
       It was hashed as an OID, which a dump and restore changes.

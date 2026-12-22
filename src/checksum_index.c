@@ -466,6 +466,16 @@ pg_index_logical_scan_init(Oid indexoid, Snapshot snapshot,
      */
     pg_integrity_checksums_check_relation_kind(scanstate->heapRel, true, false);
 
+    /*
+     * A materialized view that is not populated cannot be read, so its
+     * indexes have no logical checksum either.
+     */
+    if (!RelationIsPopulated(scanstate->heapRel))
+    {
+        pg_index_logical_scan_end(scanstate);
+        return false;
+    }
+
     scanstate->context = AllocSetContextCreate(CurrentMemoryContext,
                                                "pg_integrity_checksums index logical",
                                                ALLOCSET_SMALL_SIZES);

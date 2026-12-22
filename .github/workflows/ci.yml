@@ -374,8 +374,9 @@ jobs:
   # Windows - PostgreSQL 12, 16 and 19; 12 - 19 in nightly and manual runs.
   # The official PostgreSQL binaries are built with MSVC and do not ship PGXS,
   # so PostgreSQL is compiled from source with MinGW-w64 inside MSYS2 (the same
-  # way MSYS2 packages PostgreSQL), in its UCRT64 environment. The resulting install is cached between runs,
-  # so only the first run pays the compilation cost.
+  # way MSYS2 packages PostgreSQL), in its UCRT64 environment. The resulting
+  # install is cached between runs, so only the first run pays the compilation
+  # cost.
   # TAP tests are driven by the MSYS Perl (osname=msys), which is already
   # supported by PostgreSQL's test framework.
   windows:

@@ -29,19 +29,23 @@ theme:
 
 nav:
   - Home: index.md
-  - Getting started: getting-started.md
-  - Installation: installation.md
-  - Upgrading: upgrading.md
-  - Concepts: concepts.md
-  - Function reference: functions.md
-  - CLI: cli.md
-  - Operations: operations.md
-  - Verifying a logical replica: logical-replica.md
-  - Verifying an upgrade or migration: migration.md
-  - Troubleshooting: troubleshooting.md
-  - Architecture: architecture.md
-  - Benchmarks: benchmarks.md
-  - Testing and releases: testing.md
+  - Start:
+      - Getting started: getting-started.md
+      - Installation: installation.md
+      - Concepts: concepts.md
+      - Upgrading: upgrading.md
+  - Guides:
+      - Verifying a logical replica: logical-replica.md
+      - Verifying an upgrade or migration: migration.md
+      - Operations: operations.md
+      - Troubleshooting: troubleshooting.md
+  - Reference:
+      - Functions: functions.md
+      - CLI: cli.md
+  - Internals:
+      - Architecture: architecture.md
+      - Benchmarks: benchmarks.md
+      - Testing and releases: testing.md
 
 markdown_extensions:
   - attr_list

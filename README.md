@@ -7,7 +7,7 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/VictorNagibator/pg_integrity_checksums/badge)](https://scorecard.dev/viewer/?uri=github.com/VictorNagibator/pg_integrity_checksums)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16732/badge)](https://www.bestpractices.dev/projects/16732)
 
-[![Release](https://img.shields.io/github/v/release/VictorNagibator/pg_integrity_checksums?filter=v*&label=extension)](https://github.com/VictorNagibator/pg_integrity_checksums/releases/latest)
+[![Release](https://img.shields.io/github/v/release/VictorNagibator/pg_integrity_checksums?filter=v*&label=extension)](https://github.com/VictorNagibator/pg_integrity_checksums/releases?q=v2)
 [![CLI release](https://img.shields.io/github/v/release/VictorNagibator/pg_integrity_checksums?filter=cli-v*&label=cli)](https://github.com/VictorNagibator/pg_integrity_checksums/releases?q=cli-v)
 [![PGXN](https://img.shields.io/badge/PGXN-pg__integrity__checksums-0f5d8f)](https://pgxn.org/dist/pg_integrity_checksums/)
 [![PGEXT.CLOUD](https://img.shields.io/badge/PGEXT.CLOUD-packaged-6f42c1)](https://pgext.cloud/ext/pg_integrity_checksums)

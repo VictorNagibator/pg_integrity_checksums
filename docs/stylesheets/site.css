@@ -21,6 +21,7 @@
   --md-code-font: "JetBrains Mono";
 
   --site-night: #17131f;
+  --site-signature: #2c2350;
 
   /* One colour per row; the strip shows them in order, then shuffled. */
   --site-row-1: #ffab73;
@@ -222,6 +223,11 @@
   font-weight: 600;
 }
 
+/* Long function names wrap instead of being cut off. */
+.md-nav--secondary .md-ellipsis {
+  overflow-wrap: anywhere;
+}
+
 /* Buttons and tables */
 
 .md-typeset .md-button {
@@ -247,4 +253,26 @@
   .md-typeset h1 {
     font-size: 1.6rem;
   }
+}
+
+/* Function reference: name, then signature */
+
+.md-typeset :is(h3, h4)[id^="pg_"] {
+  border-top: 2px solid var(--md-default-fg-color);
+  margin-top: 2.4rem;
+  padding-top: 0.7rem;
+}
+
+.md-typeset :is(h3, h4)[id^="pg_"] code {
+  background: none;
+  color: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  padding: 0;
+}
+
+.md-typeset :is(h3, h4)[id^="pg_"] + .highlight {
+  --md-code-bg-color: var(--site-signature);
+  --md-code-bg-color--light: #2c2350b3;
+  --md-code-bg-color--lighter: #2c23508a;
 }

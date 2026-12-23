@@ -107,20 +107,23 @@ extension.  It writes **v1** (FNV-1a 32-bit) by default and **v2** with
 
 ## Commands
 
-```text
-pg_integrity_checksums init      [options]
-pg_integrity_checksums config    validate|show [options]
-pg_integrity_checksums capture   [--config FILE] [--profile NAME] [options]
-pg_integrity_checksums verify    [--config FILE] [--profile NAME] [options]
-pg_integrity_checksums diff      OLD.json NEW.json [options]
-pg_integrity_checksums compare   [--profile NAME | --source DSN --target DSN] [options]
-pg_integrity_checksums mcp       [--profile NAME | --source DSN --target DSN] [options]
-pg_integrity_checksums show      FILE [options]
-pg_integrity_checksums update    [--config FILE] [--profile NAME] [options]
-pg_integrity_checksums doctor    [--config FILE] [--profile NAME] [options]
-pg_integrity_checksums completion bash|zsh|fish|powershell
-pg_integrity_checksums version
-```
+| Command | Does |
+|---|---|
+| [`init`](#init) | Creates a starter `.pgics.yaml` |
+| [`config`](#config) | Checks or prints the configuration |
+| [`capture`](#capture) | Writes the checksums of a database to a baseline file |
+| [`verify`](#verify) | Compares a database with a baseline |
+| [`diff`](#diff) | Compares two baseline files, without a database |
+| [`compare`](#compare) | Compares two live databases row by row |
+| [`mcp`](#mcp) | Offers that comparison to an AI agent |
+| [`show`](#show) | Prints what a baseline contains |
+| [`update`](#update) | Replaces a baseline after showing the diff |
+| [`doctor`](#doctor) | Checks the extension, versions and privileges |
+| [`completion`](#completion) | Prints a shell completion script |
+| `version` | Prints the version |
+
+Connection settings and defaults can come from a
+[profile](#configuration-profiles) instead of flags.
 
 ### `init`
 
@@ -150,61 +153,6 @@ pg_integrity_checksums config show --profile prod
 known format/kind/fail-on values. `show` prints the effective profile with the
 DSN password masked.
 
-### Configuration profiles
-
-`.pgics.yaml` profiles provide defaults for repeated commands:
-
-```yaml
-default: prod
-
-profiles:
-  prod:
-    dsn: env:DATABASE_URL
-    schema: [public]
-    exclude_table: [audit.*]
-    baseline: baselines/prod.json
-    output: baselines/prod.json
-    key_file: /etc/pgics/baseline.key   # signs the baseline
-    workers: 4
-    hash: fnv64
-    timeout: 5m
-    connect_timeout: 10s
-    application_name: pg_integrity_checksums
-    fail_on: changed
-  replica:                 # for the mcp command
-    source: env:PRIMARY_URL
-    target: env:REPLICA_URL
-    show_keys: [public.orders]
-```
-
-```bash
-pg_integrity_checksums verify --profile prod
-PGICS_PROFILE=prod pg_integrity_checksums verify
-```
-
-Precedence: command-line flags, environment, profile, built-in defaults.
-`PGICS_CONFIG` and `--config` select the file.  Relative `baseline`,
-`output` and `key_file` paths resolve against the config file directory.  `env:NAME` DSNs
-read a connection string from the environment.
-
-### Encrypted connections
-
-The CLI passes the connection string to the PostgreSQL driver, so TLS is
-configured with the usual `sslmode`, `sslrootcert`, `sslcert` and `sslkey`
-parameters (or the `PGSSL*` variables).  The default `sslmode=prefer` and
-`require` encrypt the traffic but do not check the server certificate, and
-`prefer` falls back to plaintext, so a network attacker can intercept or alter
-what the CLI reads.  For a remote server use `sslmode=verify-full`:
-
-```text
-postgresql://user@db.example.com/app?sslmode=verify-full&sslrootcert=/etc/ssl/db-ca.pem
-```
-
-When a command connects to a remote host (not a Unix socket, `localhost` or a
-loopback address) without `verify-ca` or `verify-full`, the CLI prints a
-warning to stderr.  Set `PGICS_NO_SSL_WARNING=1` to silence it, for example on
-a trusted private network.
-
 ### `capture`
 
 Discovers objects in scope, computes checksums in one repeatable-read
@@ -217,7 +165,29 @@ pg_integrity_checksums capture \
   --schema public
 ```
 
-Options:
+**Scope: what to capture**
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--schema` | all non-system | Schemas to include; globs allowed |
+| `--exclude-schema` | | Schemas to exclude; globs allowed |
+| `--table` | all | `schema.table` or table glob to include |
+| `--exclude-table` | | `schema.table` or table glob to exclude |
+| `--no-indexes` | false | Do not discover indexes |
+| `--no-sequences` | false | Do not discover sequences |
+| `--include-system` | false | Include system schemas |
+
+**Checksums and output**
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--output` | `baseline.json` | Output file; `-` means stdout; `.gz` is compressed |
+| `--kind` | `logical` | `logical` or `physical` |
+| `--hash` | `fnv32` | `fnv32` (v1), or `fnv64`, `crc32c`, `xxh3` (v2) |
+| `--strict` | false | Fail if an object cannot be checksummed (the CLI's own preflight; unrelated to the server setting `pg_integrity_checksums.strict`) |
+| `--quiet` | false | No progress on stderr |
+
+**Connection**
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -227,20 +197,8 @@ Options:
 | `--profile` | config default | Profile name |
 | `--connect-timeout` | 15s | Connection timeout |
 | `--application-name` | | Value for `pg_stat_activity.application_name` |
-| `--output` | `baseline.json` | Output file; `-` means stdout; `.gz` is compressed |
-| `--kind` | `logical` | `logical` or `physical` |
-| `--hash` | `fnv32` | `fnv32` (v1), or `fnv64`, `crc32c`, `xxh3` (v2) |
-| `--schema` | all non-system | Schemas to include; globs allowed |
-| `--exclude-schema` | | Schemas to exclude; globs allowed |
-| `--table` | all | `schema.table` or table glob to include |
-| `--exclude-table` | | `schema.table` or table glob to exclude |
-| `--no-indexes` | false | Do not discover indexes |
-| `--no-sequences` | false | Do not discover sequences |
-| `--include-system` | false | Include system schemas |
 | `--workers` | 0 | Extension parallel workers (GUC) |
 | `--timeout` | 0 | `statement_timeout`, e.g. `5m` |
-| `--strict` | false | Fail if an object cannot be checksummed (the CLI's own preflight; unrelated to the server setting `pg_integrity_checksums.strict`) |
-| `--quiet` | false | No progress on stderr |
 
 A `--table` filter that matches no table, or a `--schema` filter that matches
 no schema, is an error (exit code 2): the empty baseline would verify clean
@@ -337,12 +295,7 @@ ONLY_IN_TARGET public.audit_tmp
 tables=2 equal=0 different=1 only_in_source=0 only_in_target=1 schema_differs=0 errors=0 missing_rows=1 extra_rows=1 changed_rows=1
 ```
 
-A logical replica of a database that is being written to:
-
-```bash
-pg_integrity_checksums compare --source "$PRIMARY_URL" --target "$REPLICA_URL" \
-  --preflight --wait-catchup 60s --recheck 5s
-```
+#### What is compared
 
 - Tables (ordinary, partitioned and materialized views; partitions through
   their parent) are matched by `schema.table`; `--schema`, `--exclude-schema`,
@@ -352,21 +305,25 @@ pg_integrity_checksums compare --source "$PRIMARY_URL" --target "$REPLICA_URL" \
   none (a changed row then shows up as a missing and an extra row).
   `--key schema.table=col1,col2` sets it per table; `--key schema.table=`
   selects the whole row.
-- `--profile` takes `source`, `target`, the scope (`schema`,
-  `exclude_schema`, `table`, `exclude_table`, `include_system`), `workers`,
-  `timeout`, `connect_timeout`, `application_name`, `show_ok` and `format`
-  from the profile, as the [`mcp`](#mcp) command does.  Flags override it.
 - A table whose columns (names and types, in order) differ is reported as
   `schema_differs` and not compared.  An error in one table (missing
   privilege, row-level security, unknown key column) is reported as `error`
   and the other tables are still compared.
-- `--buckets` is the number of buckets per table; the default (0) aims at
-  about 64 rows per bucket from the planner estimate, and uses 1024 when
-  there is none (the table was never analyzed, or its statistics say it is
-  empty).  For a large table without statistics, run `ANALYZE` first or
-  pass `--buckets`.  Rows are listed when
-  the differing buckets of a table hold at most `--max-rows` rows (default
-  10000); otherwise only the bucket counts are reported.
+- `--sequences` also compares the sequences of the scope by
+  `pg_sequence_logical_checksum` (extension 2.9.0 or later on both sides).
+  Logical replication does not keep sequences up to date, so on a subscriber
+  they differ unless [synchronized](logical-replica.md#4-what-a-mismatch-means).
+  `--recheck` does not read them again.
+
+#### Databases that are being written to
+
+A logical replica of a database that is being written to:
+
+```bash
+pg_integrity_checksums compare --source "$PRIMARY_URL" --target "$REPLICA_URL" \
+  --preflight --wait-catchup 60s --recheck 5s
+```
+
 - Each side is read in one repeatable-read, read-only transaction, but the
   two snapshots are taken independently: on databases that are being written
   to, rows in flight show up as differences unless `--recheck` is given.
@@ -391,15 +348,26 @@ pg_integrity_checksums compare --source "$PRIMARY_URL" --target "$REPLICA_URL" \
   publications with a row filter, a column list or without some operations.
   An error fails the command with exit code `2`; warnings go to stderr.  What
   concerns only tables outside the scope is a warning.
-- `--sequences` also compares the sequences of the scope by
-  `pg_sequence_logical_checksum` (extension 2.9.0 or later on both sides).
-  Logical replication does not keep sequences up to date, so on a subscriber
-  they differ unless [synchronized](logical-replica.md#4-what-a-mismatch-means).
-  `--recheck` does not read them again.
+
+#### Settings
+
+- `--profile` takes `source`, `target`, the scope (`schema`,
+  `exclude_schema`, `table`, `exclude_table`, `include_system`), `workers`,
+  `timeout`, `connect_timeout`, `application_name`, `show_ok` and `format`
+  from the profile, as the [`mcp`](#mcp) command does.  Flags override it.
+- `--buckets` is the number of buckets per table; the default (0) aims at
+  about 64 rows per bucket from the planner estimate, and uses 1024 when
+  there is none (the table was never analyzed, or its statistics say it is
+  empty).  For a large table without statistics, run `ANALYZE` first or
+  pass `--buckets`.  Rows are listed when
+  the differing buckets of a table hold at most `--max-rows` rows (default
+  10000); otherwise only the bucket counts are reported.
 - Checksums use FNV-1a 64-bit.  `--workers` sets
   `pg_integrity_checksums.workers` on both servers, which parallelizes the
   bucket scans.  `--timeout`, `--connect-timeout` and `--application-name`
   apply to both connections.
+
+#### Report and exit code
 
 `--format` accepts `text`, `json` or `junit` (one test case per table and
 compared sequence); the JSON report also has the `warnings` that go to stderr,
@@ -533,6 +501,65 @@ pg_integrity_checksums completion zsh
 pg_integrity_checksums completion fish
 pg_integrity_checksums completion powershell
 ```
+
+## Configuration
+
+### Configuration profiles
+
+`.pgics.yaml` profiles provide defaults for repeated commands:
+
+```yaml
+default: prod
+
+profiles:
+  prod:
+    dsn: env:DATABASE_URL
+    schema: [public]
+    exclude_table: [audit.*]
+    baseline: baselines/prod.json
+    output: baselines/prod.json
+    key_file: /etc/pgics/baseline.key   # signs the baseline
+    workers: 4
+    hash: fnv64
+    timeout: 5m
+    connect_timeout: 10s
+    application_name: pg_integrity_checksums
+    fail_on: changed
+  replica:                 # for the mcp command
+    source: env:PRIMARY_URL
+    target: env:REPLICA_URL
+    show_keys: [public.orders]
+```
+
+```bash
+pg_integrity_checksums verify --profile prod
+PGICS_PROFILE=prod pg_integrity_checksums verify
+```
+
+Precedence: command-line flags, environment, profile, built-in defaults.
+`PGICS_CONFIG` and `--config` select the file.  Relative `baseline`,
+`output` and `key_file` paths resolve against the config file directory.  `env:NAME` DSNs
+read a connection string from the environment.
+
+### Encrypted connections
+
+The CLI passes the connection string to the PostgreSQL driver, so TLS is
+configured with the usual `sslmode`, `sslrootcert`, `sslcert` and `sslkey`
+parameters (or the `PGSSL*` variables).  The default `sslmode=prefer` and
+`require` encrypt the traffic but do not check the server certificate, and
+`prefer` falls back to plaintext, so a network attacker can intercept or alter
+what the CLI reads.  For a remote server use `sslmode=verify-full`:
+
+```text
+postgresql://user@db.example.com/app?sslmode=verify-full&sslrootcert=/etc/ssl/db-ca.pem
+```
+
+When a command connects to a remote host (not a Unix socket, `localhost` or a
+loopback address) without `verify-ca` or `verify-full`, the CLI prints a
+warning to stderr.  Set `PGICS_NO_SSL_WARNING=1` to silence it, for example on
+a trusted private network.
+
+## Containers and CI
 
 ### Docker
 

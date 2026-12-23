@@ -29,3 +29,18 @@ python3 demo/render.py demo/demo.cast docs/assets/demo.gif
 
 The DSNs appear in the recording, so keep them short.  The cast can also be
 played in a terminal with `asciinema play demo/demo.cast`.
+
+## Diagram on the documentation home page
+
+[`replica.sh`](replica.sh) records the values that the diagram on the home page
+shows.  It builds the working tree, runs every scenario (`VACUUM FULL`, a lost
+row, a damaged byte, ...) on a throwaway server and writes
+`docs/javascripts/replica-demo-data.js`:
+
+```bash
+demo/replica.sh            # pg_config on PATH
+demo/replica.sh --pg 18    # the build in .tools/pg18
+```
+
+It also prints the bucket and row checksums quoted in `docs/index.md`.  The
+logical checksums are the same in every run; the physical ones can differ.

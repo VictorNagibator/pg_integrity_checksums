@@ -122,3 +122,5 @@ jobs:
           name: pg_integrity_checksums CLI ${{ github.ref_name }}
           body_path: release-notes.md
           files: dist/*
+          # "Latest" on GitHub is the extension's release
+          make_latest: false

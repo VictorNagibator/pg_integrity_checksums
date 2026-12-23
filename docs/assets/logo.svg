@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
+  <title>pg_integrity_checksums</title>
+  <rect width="40" height="40" rx="9" fill="#17131f"/>
+  <!-- Three rows that change places: the same data in another order. -->
+  <path d="M6 29h5C20 29 20 20 29 20h5" stroke="#8db4ff" stroke-width="5"/>
+  <path d="M6 20h5C20 20 20 11 29 11h5" stroke="#17131f" stroke-width="8.5"/>
+  <path d="M6 20h5C20 20 20 11 29 11h5" stroke="#79dfae" stroke-width="5"/>
+  <path d="M6 11h5C20 11 20 29 29 29h5" stroke="#17131f" stroke-width="8.5"/>
+  <path d="M6 11h5C20 11 20 29 29 29h5" stroke="#ffab73" stroke-width="5"/>
+</svg>

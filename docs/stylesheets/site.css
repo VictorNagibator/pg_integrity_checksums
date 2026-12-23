@@ -1,0 +1,246 @@
+/* Look of the documentation site, on top of Material for MkDocs. */
+
+/* Fonts are served from here, so that pages load nothing from other sites. */
+@font-face {
+  font-family: "Archivo";
+  src: url("../assets/fonts/archivo.woff2") format("woff2");
+  font-weight: 400 750;
+  font-stretch: 100% 115%;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../assets/fonts/jetbrains-mono.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+:root {
+  --md-text-font: "Archivo";
+  --md-code-font: "JetBrains Mono";
+
+  --site-night: #17131f;
+
+  /* One colour per row; the strip shows them in order, then shuffled. */
+  --site-row-1: #ffab73;
+  --site-row-2: #ffdc5c;
+  --site-row-3: #c3e66a;
+  --site-row-4: #79dfae;
+  --site-row-5: #70d3ee;
+  --site-row-6: #8db4ff;
+  --site-row-7: #c9a5ff;
+  --site-row-8: #ff9fc4;
+  --site-strip: linear-gradient(
+    90deg,
+    var(--site-row-1) 0 6.25%, var(--site-row-2) 0 12.5%,
+    var(--site-row-3) 0 18.75%, var(--site-row-4) 0 25%,
+    var(--site-row-5) 0 31.25%, var(--site-row-6) 0 37.5%,
+    var(--site-row-7) 0 43.75%, var(--site-row-8) 0 50%,
+    var(--site-row-6) 0 56.25%, var(--site-row-2) 0 62.5%,
+    var(--site-row-7) 0 68.75%, var(--site-row-4) 0 75%,
+    var(--site-row-1) 0 81.25%, var(--site-row-8) 0 87.5%,
+    var(--site-row-3) 0 93.75%, var(--site-row-5) 0 100%
+  );
+}
+
+/* Colours: light */
+
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #c5b8ff;
+  --md-primary-fg-color--light: #d8ceff;
+  --md-primary-fg-color--dark: #a593f5;
+  --md-primary-bg-color: var(--site-night);
+  --md-primary-bg-color--light: #17131fb3;
+  --md-accent-fg-color: #6a4be0;
+  --md-accent-fg-color--transparent: #6a4be01a;
+  --md-accent-bg-color: #fff;
+
+  --md-default-fg-color: #17131f;
+  --md-default-fg-color--light: #575163;
+  --md-default-fg-color--lighter: #17131f3d;
+  --md-default-fg-color--lightest: #17131f1f;
+  --md-typeset-color: #17131f;
+  --md-typeset-a-color: #4a2fc4;
+
+  --md-code-fg-color: #2b2438;
+  --md-code-bg-color: #f1eeff;
+}
+
+/* Colours: dark */
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #2c2350;
+  --md-primary-fg-color--light: #3b3069;
+  --md-primary-fg-color--dark: #211a3d;
+  --md-primary-bg-color: #f1edff;
+  --md-primary-bg-color--light: #f1edffb3;
+  --md-accent-fg-color: #c5b8ff;
+  --md-accent-fg-color--transparent: #c5b8ff1a;
+  --md-accent-bg-color: var(--site-night);
+
+  --md-default-bg-color: #121016;
+  --md-default-fg-color: #efecf5;
+  --md-default-fg-color--light: #aea8ba;
+  --md-default-fg-color--lighter: #efecf552;
+  --md-default-fg-color--lightest: #efecf521;
+  --md-typeset-color: #efecf5;
+  --md-typeset-a-color: #bfb0ff;
+
+  --md-code-fg-color: #e6e0f5;
+  --md-code-bg-color: #221d30;
+  --md-footer-bg-color: #1b1729;
+  --md-footer-bg-color--dark: #151220;
+}
+
+/* Code blocks are dark in both schemes. */
+
+.md-typeset .highlight {
+  --md-code-bg-color: var(--site-night);
+  --md-code-bg-color--light: #17131fb3;
+  --md-code-bg-color--lighter: #17131f8a;
+  --md-code-fg-color: #f3f0f8;
+  --md-code-hl-color: #c5b8ff;
+  --md-code-hl-color--light: #c5b8ff2e;
+  --md-code-hl-keyword-color: #c9a5ff;
+  --md-code-hl-function-color: #c6f25c;
+  --md-code-hl-string-color: #79dfae;
+  --md-code-hl-number-color: #ffab73;
+  --md-code-hl-constant-color: #70d3ee;
+  --md-code-hl-special-color: #ff9fc4;
+  --md-code-hl-name-color: #f3f0f8;
+  --md-code-hl-operator-color: #b9b2c6;
+  --md-code-hl-punctuation-color: #b9b2c6;
+  --md-code-hl-comment-color: #a59db5;
+  --md-code-hl-generic-color: #b9b2c6;
+  --md-code-hl-variable-color: #ffdc5c;
+  --md-default-fg-color--light: #dcd7e6;
+  --md-default-fg-color--lighter: #8d849f;
+  --md-default-fg-color--lightest: #5a516b;
+  --md-accent-fg-color: #c6f25c;
+}
+
+.md-typeset .highlight > pre > code,
+.md-typeset pre > code {
+  border-radius: 0.3rem;
+}
+
+[data-md-color-scheme="slate"] .md-typeset .highlight {
+  --md-code-bg-color: #1d1928;
+  --md-code-bg-color--light: #1d1928b3;
+  --md-code-bg-color--lighter: #1d19288a;
+}
+
+.md-typeset code {
+  font-variant-ligatures: none;
+}
+
+/* Type */
+
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3 {
+  color: var(--md-default-fg-color);
+  font-stretch: 112%;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.md-typeset h1 {
+  font-size: 1.9rem;
+  line-height: 1.1;
+}
+
+.md-typeset h2 {
+  font-size: 1.35rem;
+  line-height: 1.2;
+}
+
+.md-typeset h3 {
+  font-size: 1.02rem;
+}
+
+/* Function signatures are long names: let them break. */
+.md-typeset h1 code,
+.md-typeset h2 code,
+.md-typeset h3 code {
+  overflow-wrap: anywhere;
+}
+
+.md-typeset a:not(.md-button, .headerlink) {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+/* Header and footer */
+
+.md-header,
+.md-header--shadow {
+  box-shadow: none;
+}
+
+.md-header::after,
+.md-footer::before {
+  background: var(--site-strip);
+  content: "";
+  display: block;
+  height: 0.2rem;
+}
+
+.md-header__title {
+  font-weight: 650;
+}
+
+.md-header__button.md-logo img {
+  height: 1.6rem;
+  width: 1.6rem;
+}
+
+[data-md-toggle="search"]:not(:checked) ~ .md-header .md-search__form {
+  background-color: #ffffff73;
+  border-radius: 0.2rem;
+}
+
+[data-md-color-scheme="slate"] [data-md-toggle="search"]:not(:checked) ~ .md-header .md-search__form {
+  background-color: #ffffff1f;
+}
+
+/* Navigation */
+
+.md-nav__item--section > .md-nav__link {
+  color: var(--md-default-fg-color);
+}
+
+.md-nav__link--active,
+.md-nav__item .md-nav__link--active {
+  font-weight: 600;
+}
+
+/* Buttons and tables */
+
+.md-typeset .md-button {
+  border-radius: 0.2rem;
+  border-width: 1.5px;
+  color: var(--md-default-fg-color);
+}
+
+.md-typeset .md-button:is(:focus, :hover),
+.md-typeset .md-button--primary {
+  background-color: var(--md-default-fg-color);
+  border-color: var(--md-default-fg-color);
+  color: var(--md-default-bg-color);
+}
+
+.md-typeset table:not([class]) {
+  border: 0;
+  border-radius: 0;
+  border-top: 2px solid var(--md-default-fg-color);
+}
+
+@media screen and (max-width: 44.984375em) {
+  .md-typeset h1 {
+    font-size: 1.6rem;
+  }
+}

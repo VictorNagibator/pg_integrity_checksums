@@ -5,48 +5,49 @@ New to the extension? Read [Getting started](getting-started.md) and
 
 ## Quick reference
 
-| Level | Generic API (optional) | Default 32-bit API |
+| Checksum of | Logical | Physical |
 |---|---|---|
-| Page | — | `pg_page_checksum(regclass, integer)` / `pg_page_checksum_status(regclass, integer)` |
-| Pages of a relation | — | `pg_relation_page_checksum_status(regclass, text, boolean)` |
-| Cell | `pg_cell_checksum(regclass, tid, integer, text)` | `pg_cell_checksum(regclass, tid, integer)` |
-| Tuple physical | `pg_tuple_physical_checksum(regclass, tid, boolean, text)` | `pg_tuple_physical_checksum(regclass, tid, boolean)` |
-| Tuple logical | `pg_tuple_logical_checksum(regclass, tid, text)` | `pg_tuple_logical_checksum(regclass, tid)` |
-| Table physical | `pg_table_physical_checksum(regclass, boolean, text)` | `pg_table_physical_checksum(regclass, boolean)` |
-| Table logical | `pg_table_logical_checksum(regclass, text)` | `pg_table_logical_checksum(regclass)` |
-| Index physical | `pg_index_physical_checksum(regclass, text)` | `pg_index_physical_checksum(regclass)` |
-| Index logical | `pg_index_logical_checksum(regclass, text)` | `pg_index_logical_checksum(regclass)` |
-| Sequence logical | `pg_sequence_logical_checksum(regclass, text)` | `pg_sequence_logical_checksum(regclass)` |
-| Database physical | `pg_database_physical_checksum(boolean, boolean, text)` | `pg_database_physical_checksum(boolean, boolean)` |
-| Database logical | `pg_database_logical_checksum(boolean, boolean, text, boolean)` | `pg_database_logical_checksum(boolean, boolean, boolean)` |
-| Database, per relation | `pg_database_physical_checksums(boolean, boolean, regclass[], text)` / `pg_database_logical_checksums(boolean, boolean, regclass[], text, boolean)` | same functions (`algorithm` defaults to `fnv32`) |
-| Progress of running scans | — | `pg_integrity_checksums_progress()` |
-| Data/text | `pg_data_checksum(bytea, bigint, text)` / `pg_text_checksum(text, bigint, text)` | `pg_data_checksum(bytea, integer)` / `pg_text_checksum(text, integer)` |
-| Chosen columns of a table (logical) | `pg_table_columns_checksum(regclass, text[], text)` | — |
-| Key buckets (logical) | `pg_table_bucket_checksums(regclass, integer, text[], text, text[])` | — |
-| Rows of buckets (logical) | `pg_table_row_checksums(regclass, integer, integer[], text[], text, text[])` | — |
-| Block ranges (logical) | `pg_table_block_checksums(regclass, integer, text)` | — |
+| A cell | [`pg_cell_checksum`](#pg_cell_checksum) | — |
+| A row | [`pg_tuple_logical_checksum`](#pg_tuple_logical_checksum) | [`pg_tuple_physical_checksum`](#pg_tuple_physical_checksum) |
+| A table | [`pg_table_logical_checksum`](#pg_table_logical_checksum) | [`pg_table_physical_checksum`](#pg_table_physical_checksum) |
+| Chosen columns of a table | [`pg_table_columns_checksum`](#pg_table_columns_checksum) | — |
+| An index | [`pg_index_logical_checksum`](#pg_index_logical_checksum) | [`pg_index_physical_checksum`](#pg_index_physical_checksum) |
+| A sequence | [`pg_sequence_logical_checksum`](#pg_sequence_logical_checksum) | — |
+| The database, one value | [`pg_database_logical_checksum`](#pg_database_logical_checksum) | [`pg_database_physical_checksum`](#pg_database_physical_checksum) |
+| The database, per relation | [`pg_database_logical_checksums`](#pg_database_logical_checksums) | [`pg_database_physical_checksums`](#pg_database_physical_checksums) |
 
-The generic API returns `bytea` and accepts `fnv32`, `fnv64`, `crc32c` or
-`xxh3` (see [Algorithm Details](#algorithm-details)).  The default
-32-bit API returns `integer`/`bigint` and is the simplest choice for most
-users.  The bucket, row and block range functions (see
-[Finding differing rows](#finding-differing-rows)) return sets and default to
-`fnv64`.
+| Task | Function |
+|---|---|
+| Verify one page against its stored checksum | [`pg_page_checksum_status`](#pg_page_checksum_status) |
+| Verify every page of a relation | [`pg_relation_page_checksum_status`](#pg_relation_page_checksum_status) |
+| Calculate a page checksum | [`pg_page_checksum`](#pg_page_checksum) |
+| Find the key buckets that differ | [`pg_table_bucket_checksums`](#pg_table_bucket_checksums) |
+| List the rows of a bucket | [`pg_table_row_checksums`](#pg_table_row_checksums) |
+| Compare block ranges with a physical standby | [`pg_table_block_checksums`](#pg_table_block_checksums) |
+| Watch running scans | [`pg_integrity_checksums_progress`](#pg_integrity_checksums_progress) |
+| Hash a value of your own | [`pg_data_checksum`](#pg_data_checksum) / [`pg_text_checksum`](#pg_text_checksum) |
+| Convert a digest to `bigint` | [`pg_checksum_bigint`](#pg_checksum_bigint) |
 
-Privileges, NULL handling and object-level behavior are the same for the two
-forms.  For per-function details, read the corresponding 32-bit function
-above; only the return type and algorithm argument differ.
+## Checksum functions
 
-## Default 32-bit API and page checksums
+Most functions have two forms, shown together in their signatures:
 
-The functions in this section return `integer` or `bigint` and use FNV-1a
-32-bit.  This is the simplest API and the default for most users.
-`pg_page_checksum` is the page API: PostgreSQL page checksums are 16-bit.
+- the **default 32-bit API** returns `integer` or `bigint` and uses FNV-1a
+  32-bit.  It is the simplest choice for most users;
+- the **generic API** takes the name of an algorithm as an extra argument
+  (`fnv32`, `fnv64`, `crc32c` or `xxh3`) and returns a `bytea` digest, see
+  [Generic API](#generic-api-algorithm-argument).
+
+Privileges, NULL handling and object-level behavior are the same for both.
+Page checksums are PostgreSQL's own 16-bit checksums and have one form.
 
 ### Page Level Functions (Physical Only)
 
-**`pg_page_checksum(regclass, integer) -> integer`**
+#### `pg_page_checksum`
+
+```sql
+pg_page_checksum(relname regclass, blkno integer) -> integer
+```
 
 Calculates PostgreSQL's built-in **16-bit** page checksum.  The block number is
 validated: an out-of-range block (including `-1`, which would otherwise be
@@ -61,7 +62,11 @@ checksum is zero.  PostgreSQL must also have `data_checksums = on` for the
 stored checksum to be meaningful; otherwise `pd_checksum` is not maintained.
 Use `pg_page_checksum_status` for an actual comparison.
 
-**`pg_page_checksum_status(regclass, integer) -> text`**
+#### `pg_page_checksum_status`
+
+```sql
+pg_page_checksum_status(relname regclass, blkno integer) -> text
+```
 
 Compares the calculated 16-bit page checksum with the value stored in the page
 header and returns:
@@ -94,8 +99,16 @@ Temporary tables are verified the same way, from their file: a page of a
 temporary table that is still only in this session's local buffers is `new`.
 Temporary tables of other sessions are rejected.
 
-**`pg_relation_page_checksum_status(relname regclass, fork_name text DEFAULT NULL, include_ok boolean DEFAULT false)`**
-**`-> SETOF (fork text, blkno bigint, status text, stored_checksum integer, calculated_checksum integer)`**
+#### `pg_relation_page_checksum_status`
+
+```sql
+pg_relation_page_checksum_status(
+    relname regclass,
+    fork_name text DEFAULT NULL,
+    include_ok boolean DEFAULT false
+) -> SETOF (fork text, blkno bigint, status text,
+            stored_checksum integer, calculated_checksum integer)
+```
 
 Verifies every page of a relation (table, index, materialized view, sequence
 or TOAST table) against its stored checksum, in one call.  Each block is
@@ -142,7 +155,12 @@ WHERE c.relnamespace = 'public'::regnamespace
 
 ### Cell Level Functions (Logical Only)
 
-**`pg_cell_checksum(regclass, tid, integer) -> integer`**
+#### `pg_cell_checksum`
+
+```sql
+pg_cell_checksum(relname regclass, tid tid, attnum integer) -> integer
+pg_cell_checksum(regclass, tid, integer, text) -> bytea  -- generic API
+```
 
 Computes logical checksum of a cell value. NULL values return `CHECKSUM_NULL` (-1).
 Requires `SELECT` on the relation; an out-of-range TID or attribute number
@@ -164,7 +182,13 @@ SELECT pg_cell_checksum('employees'::regclass, '(5,2)'::tid, 3);
 
 ### Tuple Level Functions
 
-**`pg_tuple_physical_checksum(regclass, tid, boolean) -> integer`**
+#### `pg_tuple_physical_checksum`
+
+```sql
+pg_tuple_physical_checksum(relname regclass, tid tid,
+                           include_header boolean DEFAULT false) -> integer
+pg_tuple_physical_checksum(regclass, tid, boolean, text) -> bytea  -- generic API
+```
 
 Computes physical tuple checksum based on physical location (block, offset).
 Requires `SELECT` on the relation.  An invalid TID, a TID without a tuple and
@@ -175,7 +199,7 @@ The checksum includes the tuple's `xmin`, `xmax` and command id even when the
 header is not requested, so a row lock (`SELECT ... FOR UPDATE`/`FOR SHARE`,
 or the `FOR KEY SHARE` lock a foreign key check takes on the referenced row)
 and a rolled-back `UPDATE` or `DELETE` change it although the row's data did
-not change.  The boolean argument adds the whole tuple header (`t_ctid`, the
+not change.  `include_header` adds the whole tuple header (`t_ctid`, the
 infomask bits other than hint bits, `t_hoff`, the null bitmap).  Use
 `pg_tuple_logical_checksum` to detect changes of the data itself.
 
@@ -189,7 +213,12 @@ SELECT pg_tuple_physical_checksum('orders'::regclass, ctid, true)
 FROM orders WHERE order_id = 123;
 ```
 
-**`pg_tuple_logical_checksum(regclass, tid) -> integer`**
+#### `pg_tuple_logical_checksum`
+
+```sql
+pg_tuple_logical_checksum(relname regclass, tid tid) -> integer
+pg_tuple_logical_checksum(regclass, tid, text) -> bytea  -- generic API
+```
 
 Computes a canonical logical checksum of one row.  All non-dropped columns are
 hashed; relation OIDs, heap TIDs and the tuple header are excluded.  No primary
@@ -204,7 +233,13 @@ FROM customers WHERE customer_id = 456;
 
 ### Table Level Functions
 
-**`pg_table_physical_checksum(regclass, boolean) -> bigint`**
+#### `pg_table_physical_checksum`
+
+```sql
+pg_table_physical_checksum(relname regclass,
+                           include_header boolean DEFAULT false) -> bigint
+pg_table_physical_checksum(regclass, boolean, text) -> bytea  -- generic API
+```
 
 Aggregates physical tuple checksums for entire table (order-independent).  Like
 the tuple checksums, it changes when rows are locked (see
@@ -229,7 +264,12 @@ SELECT pg_table_physical_checksum('inventory'::regclass, false);
 SELECT pg_table_physical_checksum('inventory'::regclass, true);
 ```
 
-**`pg_table_logical_checksum(regclass) -> bigint`**
+#### `pg_table_logical_checksum`
+
+```sql
+pg_table_logical_checksum(relname regclass) -> bigint
+pg_table_logical_checksum(regclass, text) -> bytea  -- generic API
+```
 
 Aggregates canonical logical row checksums for an entire table.  It does not
 require a primary key, and relation OIDs are not included.  Duplicate rows are
@@ -243,7 +283,9 @@ materialized view that is not populated (`WITH NO DATA`), which cannot be read.
 SELECT pg_table_logical_checksum('products'::regclass);
 ```
 
-**Partitioned tables**: `pg_table_physical_checksum` and
+#### Partitioned tables
+
+`pg_table_physical_checksum` and
 `pg_table_logical_checksum` accept partitioned tables. Since a partitioned
 table has no storage of its own, the extension recurses into every leaf
 partition.  Logical checksums accumulate all leaf rows into the same
@@ -258,7 +300,12 @@ SELECT pg_table_logical_checksum('sales'::regclass);
 
 ### Index Level Functions
 
-**`pg_index_physical_checksum(regclass) -> integer`**
+#### `pg_index_physical_checksum`
+
+```sql
+pg_index_physical_checksum(relname regclass) -> integer
+pg_index_physical_checksum(regclass, text) -> bytea  -- generic API
+```
 
 Computes physical checksum of index structure. Supports B-tree, Hash, GiST, GIN, SP-GiST, BRIN.
 Requires `SELECT` on the underlying table.  Returns NULL for an unsupported
@@ -270,7 +317,12 @@ leaf indexes.
 SELECT pg_index_physical_checksum('idx_product_name'::regclass);
 ```
 
-**`pg_index_logical_checksum(regclass) -> integer`**
+#### `pg_index_logical_checksum`
+
+```sql
+pg_index_logical_checksum(relname regclass) -> integer
+pg_index_logical_checksum(regclass, text) -> bytea  -- generic API
+```
 
 Computes the logical content of an index from the visible table rows and the
 index definition.  Plain columns, expressions, partial-index predicates and
@@ -294,7 +346,12 @@ index pages.  A missing or corrupt index entry is therefore detected by
 
 ### Sequence Level Functions (Logical Only)
 
-**`pg_sequence_logical_checksum(regclass) -> integer`**
+#### `pg_sequence_logical_checksum`
+
+```sql
+pg_sequence_logical_checksum(relname regclass) -> integer
+pg_sequence_logical_checksum(regclass, text) -> bytea  -- generic API
+```
 
 Checksums a sequence: its definition (data type, start, increment, minimum,
 maximum, cache and cycle, from `pg_sequence`) and its state (`last_value`
@@ -337,7 +394,9 @@ as objects of their own.
 
 ### Database Level Functions
 
-**Privileges.**  `EXECUTE` on every database-level function is revoked from
+#### Privileges
+
+`EXECUTE` on every database-level function is revoked from
 `PUBLIC`.  A superuser can run them, or grant them to a monitoring role
 (before 2.10 they were superuser-only):
 
@@ -362,7 +421,13 @@ parallel workers make it as the calling role.  A checksum of a relation the
 role cannot read would tell something about its content, which is why
 `EXECUTE` alone is not enough.
 
-**`pg_database_physical_checksum(boolean, boolean) -> bigint`**
+#### `pg_database_physical_checksum`
+
+```sql
+pg_database_physical_checksum(include_system boolean DEFAULT false,
+                              include_toast boolean DEFAULT false) -> bigint
+pg_database_physical_checksum(boolean, boolean, text) -> bytea  -- generic API
+```
 
 Aggregates physical relation checksums for entire database.
 
@@ -382,34 +447,15 @@ included, so `ANALYZE` or any DDL could change the result.  With
 covered by the physical database checksum; table-level physical checksums
 store only the toast pointer in the main tuple.
 
-**System schemas:** `include_system` covers `pg_catalog` and
-`information_schema` (since 2.9; before, `information_schema` was always
-included).  initdb creates both, and `information_schema` holds the server
-version, so leaving them out keeps the checksum of the same data equal across
-PostgreSQL versions.
+#### `pg_database_logical_checksum`
 
-**Note about shared system tables**: The database checksum only includes
-relations from the current database.  Cluster-wide shared catalogs (e.g.,
-`pg_authid`, `pg_database`) are excluded even when `include_system` is true.
-
-**Skipped relations:** by default (`pg_integrity_checksums.strict = on`, the
-default since 2.5) a relation that cannot be processed (dropped concurrently,
-corrupt, an invalid index, unsupported, ...) makes the whole call fail with
-`relation "..." cannot be checksummed`, so a partial result is never returned
-as if it were complete.  With `strict = off` the scan rolls back an internal
-subtransaction for that relation, emits a warning, excludes the relation and
-continues; a summary warning is emitted at the end.  Cancellation and
-`statement_timeout` are always propagated.  See
-[Strict mode](operations.md#strict-mode).
-
-**PostgreSQL 12-16 and parallel database scans:** those releases prohibit
-internal subtransactions while in parallel mode.  A parallel database scan
-therefore cannot isolate relation errors: if a relation fails, the scan is
-aborted.  Run with `pg_integrity_checksums.workers = 0` (the default) to get the
-skip-with-warning behavior on PostgreSQL 12-16.  Serial scans and parallel
-scans on PostgreSQL 17+ isolate errors as described above.
-
-**`pg_database_logical_checksum(include_system boolean, include_indexes boolean, include_sequences boolean) -> bigint`**
+```sql
+pg_database_logical_checksum(include_system boolean DEFAULT false,
+                             include_indexes boolean DEFAULT true,
+                             include_sequences boolean DEFAULT false) -> bigint
+pg_database_logical_checksum(boolean, boolean, text,  -- generic API
+                             include_sequences boolean DEFAULT false) -> bytea
+```
 
 Aggregates canonical logical checksums for the database.  Tables without a
 primary key are included.  TOAST relations are skipped: their content is
@@ -421,10 +467,7 @@ are vacuumed.  `include_sequences` (default false, since 2.10) adds the
 use it to check a dump, a migration or a copy, not a replica, whose sequence
 state differs from its primary's.  Unlogged sequences are left out on a
 standby, which has no state for them.  A materialized view that is not
-populated is left out too, with its indexes.  The generic overload takes
-`include_sequences` as its fourth argument:
-`pg_database_logical_checksum(boolean, boolean, text, include_sequences
-boolean)`.
+populated is left out too, with its indexes.
 
 Each relation's checksum is combined with its qualified name
 (`schema.relname`) before it is aggregated, so moving rows from one table to
@@ -433,7 +476,7 @@ OID, is used so that the value survives a dump and restore; renaming a
 relation or moving it to another schema therefore changes the database
 checksum, although the relation's own logical checksum does not change.
 
-See [Privileges](#database-level-functions) above.
+See [Privileges](#privileges) above.
 
 ```sql
 -- Database logical checksum, including indexes
@@ -446,13 +489,23 @@ SELECT pg_database_logical_checksum(false, false);
 SELECT pg_database_logical_checksum(include_sequences => true);
 ```
 
-**`pg_database_logical_checksums(include_system, include_indexes, relations, algorithm, include_sequences)`**
-**`pg_database_physical_checksums(include_system, include_toast, relations, algorithm)`**
+#### `pg_database_logical_checksums`
 
-Set-returning variants (since 2.8) that return the checksum of every relation
-of the database scan instead of one aggregate value, so a changed database
-checksum can be traced to the relations that changed.  All arguments are
-optional:
+```sql
+pg_database_logical_checksums(
+    include_system boolean DEFAULT false,
+    include_indexes boolean DEFAULT true,
+    relations regclass[] DEFAULT NULL,
+    algorithm text DEFAULT 'fnv32',
+    include_sequences boolean DEFAULT false
+) -> SETOF (relid regclass, schema_name name, rel_name name, relkind "char",
+            checksum bytea, status text, reason text)
+```
+
+Returns the checksum of every relation of the database scan instead of one
+aggregate value (since 2.8), so a changed database checksum can be traced to
+the relations that changed.  [`pg_database_physical_checksums`](#pg_database_physical_checksums)
+does the same for physical checksums.  All arguments are optional:
 
 | Argument | Default | Meaning |
 |---|---|---|
@@ -490,7 +543,7 @@ indexes.  Strict mode applies: with `strict = on` a relation without a usable
 checksum fails the call; with `strict = off` it is returned with status
 `skipped` or `error` (the per-relation warning carries the error message).
 A relation dropped while the scan runs is left out.  Rows are ordered by
-schema and relation name.  See [Privileges](#database-level-functions) above.
+schema and relation name.  See [Privileges](#privileges) above.
 
 ```sql
 -- Every relation of the database
@@ -513,11 +566,64 @@ FULL JOIN checksums_before AS b USING (relid)
 WHERE n.checksum IS DISTINCT FROM b.checksum;
 ```
 
+#### `pg_database_physical_checksums`
+
+```sql
+pg_database_physical_checksums(
+    include_system boolean DEFAULT false,
+    include_toast boolean DEFAULT false,
+    relations regclass[] DEFAULT NULL,
+    algorithm text DEFAULT 'fnv32'
+) -> SETOF (relid regclass, schema_name name, rel_name name, relkind "char",
+            checksum bytea, status text, reason text)
+```
+
+The physical checksum of every relation, with the arguments and columns
+described for [`pg_database_logical_checksums`](#pg_database_logical_checksums).
+
+#### System schemas
+
+`include_system` covers `pg_catalog` and
+`information_schema` (since 2.9; before, `information_schema` was always
+included).  initdb creates both, and `information_schema` holds the server
+version, so leaving them out keeps the checksum of the same data equal across
+PostgreSQL versions.
+
+The database checksum only includes
+relations from the current database.  Cluster-wide shared catalogs (e.g.,
+`pg_authid`, `pg_database`) are excluded even when `include_system` is true.
+
+#### Skipped relations
+
+By default (`pg_integrity_checksums.strict = on`, the
+default since 2.5) a relation that cannot be processed (dropped concurrently,
+corrupt, an invalid index, unsupported, ...) makes the whole call fail with
+`relation "..." cannot be checksummed`, so a partial result is never returned
+as if it were complete.  With `strict = off` the scan rolls back an internal
+subtransaction for that relation, emits a warning, excludes the relation and
+continues; a summary warning is emitted at the end.  Cancellation and
+`statement_timeout` are always propagated.  See
+[Strict mode](operations.md#strict-mode).
+
+PostgreSQL 12-16 prohibit internal subtransactions while in parallel mode.  A parallel database scan
+therefore cannot isolate relation errors: if a relation fails, the scan is
+aborted.  Run with `pg_integrity_checksums.workers = 0` (the default) to get the
+skip-with-warning behavior on PostgreSQL 12-16.  Serial scans and parallel
+scans on PostgreSQL 17+ isolate errors as described above.
+
 ### Progress of Running Scans
 
-**`pg_integrity_checksums_progress()`** (since 2.10) returns one row for
-every backend that is running a checksum scan, as the `pg_stat_progress_*`
-views do for PostgreSQL's own commands:
+#### `pg_integrity_checksums_progress`
+
+```sql
+pg_integrity_checksums_progress()
+  -> SETOF (pid integer, datid oid, datname name, scan text, relid oid,
+            blocks_total bigint, blocks_done bigint,
+            relations_total bigint, relations_done bigint)
+```
+
+Returns one row for every backend that is running a checksum scan (since
+2.10), as the `pg_stat_progress_*` views do for PostgreSQL's own commands:
 
 | Column | Type | Content |
 |---|---|---|
@@ -551,7 +657,12 @@ FROM pg_integrity_checksums_progress();
 
 ### Utility Functions
 
-**`pg_data_checksum(bytea, integer) -> integer`**
+#### `pg_data_checksum`
+
+```sql
+pg_data_checksum(data bytea, seed integer DEFAULT 0) -> integer
+pg_data_checksum(bytea, bigint, text) -> bytea  -- generic API
+```
 
 Generic checksum for arbitrary binary data using FNV-1a.
 
@@ -559,7 +670,12 @@ Generic checksum for arbitrary binary data using FNV-1a.
 SELECT pg_data_checksum(E'\x01020304'::bytea, 0);
 ```
 
-**`pg_text_checksum(text, integer) -> integer`**
+#### `pg_text_checksum`
+
+```sql
+pg_text_checksum(text text, seed integer DEFAULT 0) -> integer
+pg_text_checksum(text, bigint, text) -> bytea  -- generic API
+```
 
 Wrapper for text data checksum.
 
@@ -569,24 +685,9 @@ SELECT pg_text_checksum('sample text', 0);
 
 ## Generic API (algorithm argument)
 
-The default numeric functions above keep their FNV-1a 32-bit return type.
-The generic overloads take an extra `text` algorithm argument and return a
-raw `bytea` digest:
-
-```sql
-pg_data_checksum(bytea, bigint, text)
-pg_text_checksum(text, bigint, text)
-pg_cell_checksum(regclass, tid, integer, text)
-pg_tuple_physical_checksum(regclass, tid, boolean, text)
-pg_tuple_logical_checksum(regclass, tid, text)
-pg_table_physical_checksum(regclass, boolean, text)
-pg_table_logical_checksum(regclass, text)
-pg_index_physical_checksum(regclass, text)
-pg_index_logical_checksum(regclass, text)
-pg_sequence_logical_checksum(regclass, text)
-pg_database_physical_checksum(boolean, boolean, text)
-pg_database_logical_checksum(boolean, boolean, text)
-```
+The default functions above keep their FNV-1a 32-bit return type.  Their
+second form takes an extra `text` argument, the algorithm, and returns a raw
+`bytea` digest.
 
 Supported algorithms:
 
@@ -621,15 +722,19 @@ SELECT pg_data_checksum(convert_to(' world', 'UTF8'),
 ```
 
 Table and database physical checksums always return 8 bytes because relation
-identity is part of the value.  Convert a digest to a signed SQL `bigint`
-with:
+identity is part of the value.
+
+`pg_page_checksum` intentionally has no generic overload: page checksums are
+PostgreSQL's built-in 16-bit page checksum.
+
+### `pg_checksum_bigint`
 
 ```sql
 pg_checksum_bigint(bytea) -> bigint
 pg_checksum_bigint(bytea, boolean) -> bigint
 ```
 
-The second argument selects unsigned interpretation for 4-byte (`fnv32`,
+Converts a digest to a signed SQL `bigint`.  The second argument selects unsigned interpretation for 4-byte (`fnv32`,
 `crc32c`) digests.  The one-argument form sign-extends 4-byte values, matching the
 `integer` functions.  Use the unsigned form when comparing with default table
 logical checksums, which return a positive 32-bit value in a `bigint`.
@@ -639,14 +744,14 @@ SELECT encode(pg_table_logical_checksum('orders'::regclass, 'fnv64'), 'hex');
 SELECT pg_checksum_bigint(pg_table_logical_checksum('orders'::regclass, 'fnv64'));
 ```
 
-`pg_page_checksum` intentionally has no generic overload: page checksums are
-PostgreSQL's built-in 16-bit page checksum.
-
----
-
 ## Checksums of chosen columns
 
-**`pg_table_columns_checksum(relname regclass, columns text[], algorithm text DEFAULT 'fnv64') -> bytea`**
+### `pg_table_columns_checksum`
+
+```sql
+pg_table_columns_checksum(relname regclass, columns text[],
+                          algorithm text DEFAULT 'fnv64') -> bytea
+```
 
 The logical checksum of the table as if it had only `columns`, in that order
 (since 2.11).  Use it when two copies are expected to differ in some columns
@@ -701,8 +806,17 @@ aggregated like `pg_table_logical_checksum`: the checksum of one bucket that
 holds every row equals `pg_table_logical_checksum(relname, algorithm)`, and an
 empty bucket has the checksum of an empty table.
 
-**`pg_table_bucket_checksums(relname regclass, buckets integer, key_columns text[] DEFAULT NULL, algorithm text DEFAULT 'fnv64', columns text[] DEFAULT NULL)`**
-**`-> TABLE(bucket integer, row_count bigint, checksum bytea)`**
+### `pg_table_bucket_checksums`
+
+```sql
+pg_table_bucket_checksums(
+    relname regclass,
+    buckets integer,
+    key_columns text[] DEFAULT NULL,
+    algorithm text DEFAULT 'fnv64',
+    columns text[] DEFAULT NULL
+) -> TABLE(bucket integer, row_count bigint, checksum bytea)
+```
 
 Hashes the key of every visible row and returns one logical checksum per
 bucket of the key hash space, in bucket order and including empty buckets.
@@ -741,8 +855,19 @@ SELECT * FROM pg_table_bucket_checksums('order_lines', 256,
                                         '{order_id,line_no}', 'fnv32');
 ```
 
-**`pg_table_row_checksums(relname regclass, buckets integer DEFAULT 1, only_buckets integer[] DEFAULT NULL, key_columns text[] DEFAULT NULL, algorithm text DEFAULT 'fnv64', columns text[] DEFAULT NULL)`**
-**`-> TABLE(bucket integer, key_hash bytea, key text, row_checksum bytea, ctid tid, tableoid regclass)`**
+### `pg_table_row_checksums`
+
+```sql
+pg_table_row_checksums(
+    relname regclass,
+    buckets integer DEFAULT 1,
+    only_buckets integer[] DEFAULT NULL,
+    key_columns text[] DEFAULT NULL,
+    algorithm text DEFAULT 'fnv64',
+    columns text[] DEFAULT NULL
+) -> TABLE(bucket integer, key_hash bytea, key text,
+           row_checksum bytea, ctid tid, tableoid regclass)
+```
 
 One row per visible row whose bucket is in `only_buckets` (every row when it
 is `NULL`), in physical order for a serial scan and in no particular order
@@ -766,8 +891,15 @@ SELECT key, row_checksum
 FROM pg_table_row_checksums('orders', 1024, '{17,512}');
 ```
 
-**`pg_table_block_checksums(relname regclass, blocks_per_range integer DEFAULT 1, algorithm text DEFAULT 'fnv64')`**
-**`-> TABLE(start_block bigint, end_block bigint, row_count bigint, checksum bytea)`**
+### `pg_table_block_checksums`
+
+```sql
+pg_table_block_checksums(
+    relname regclass,
+    blocks_per_range integer DEFAULT 1,
+    algorithm text DEFAULT 'fnv64'
+) -> TABLE(start_block bigint, end_block bigint, row_count bigint, checksum bytea)
+```
 
 One logical checksum of the visible rows per range of heap blocks
 `[start_block, end_block)`.  `end_block` is always `start_block +
@@ -890,8 +1022,6 @@ Logical values use a canonical type-aware encoding:
   native endianness.
 * **Floating point** canonicalizes NaN and negative zero.
 
----
-
 ## Performance Characteristics
 
 ### Computational Complexity
@@ -911,5 +1041,3 @@ close to linear speedup up to the point where the scan becomes I/O-bound.  See
 [Operations](operations.md#parallel-computation) for how database checksums
 use workers, and `bench/` in the repository
 ([Testing](testing.md#benchmark)) to measure a change.
-
----

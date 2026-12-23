@@ -1,0 +1,15 @@
+{#- The home page: its text is docs/index.md, this adds its styles and scripts. -#}
+{% extends "main.html" %}
+
+{% block styles %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ 'stylesheets/home.css' | url }}">
+{% endblock %}
+
+{% block content %}{{ page.content }}{% endblock %}
+
+{% block scripts %}
+  {{ super() }}
+  <script src="{{ 'javascripts/replica-demo-data.js' | url }}"></script>
+  <script src="{{ 'javascripts/replica-demo.js' | url }}"></script>
+{% endblock %}
